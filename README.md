@@ -33,7 +33,7 @@ hv は2つの部品でできています。
 展開した `hv`（Windows では `hv.exe`）を、`PATH` の通ったディレクトリに置きます。macOS と Linux の例です。
 
 ```sh
-VERSION=0.1.0
+VERSION=0.1.1
 OS=darwin    # Linux なら linux
 ARCH=arm64   # Intel や x86-64 なら amd64
 curl -fsSL -o hv.tar.gz "https://github.com/oto1720/hv/releases/download/v${VERSION}/hv_${VERSION}_${OS}_${ARCH}.tar.gz"
@@ -43,7 +43,7 @@ mv hv ~/.local/bin/
 hv version
 ```
 
-`hv version` が `hv 0.1.0` と表示すれば完了です。`command not found` と出たら、`~/.local/bin` を `PATH` に足してください。
+`hv version` が `hv 0.1.1` と表示すれば完了です。`command not found` と出たら、`~/.local/bin` を `PATH` に足してください。
 
 macOS でブラウザからダウンロードした場合は、Gatekeeper が実行を止めます。署名をしていないためです。次のコマンドで止めないようにできます。
 
