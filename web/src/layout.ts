@@ -12,12 +12,14 @@ const ROW_GAP = 28
 export const nodeHeight = (rows: number) => HEADER_H + Math.max(rows, 1) * ROW_H + NODE_PAD
 
 // One React Flow node per agent span; rows are that agent's tool and skill
-// spans in time order.
+// spans in time order, except that a row whose parent is a skill row (a
+// call made under that skill's instructions) sits under it, depth deeper.
 export interface AgentBlock {
   id: string
   span: Span
   isMain: boolean
   rows: Span[]
+  depth: Map<string, number> // row id -> nesting under skill rows
 }
 
 export interface GraphNode {
@@ -52,11 +54,35 @@ interface Link {
   rowId: string | null // the Agent tool span that spawned it
 }
 
+// nest orders a block's rows depth-first: each row, then the rows whose
+// parent it is (skill rows only), each level in time order.
+function nest(b: AgentBlock, spans: Live['spans']) {
+  b.rows.sort(byStart)
+  const inBlock = new Set(b.rows.map((r) => r.id))
+  const kids = new Map<string, Span[]>()
+  const top: Span[] = []
+  for (const r of b.rows) {
+    const p = r.parent_id
+    if (p && inBlock.has(p) && spans.get(p)?.kind === 'skill') kids.set(p, [...(kids.get(p) ?? []), r])
+    else top.push(r)
+  }
+  const out: Span[] = []
+  const walk = (r: Span, d: number) => {
+    if (b.depth.has(r.id)) return
+    out.push(r)
+    b.depth.set(r.id, d)
+    for (const k of kids.get(r.id) ?? []) walk(k, d + 1)
+  }
+  for (const r of top) walk(r, 0)
+  b.rows = out
+}
+
 export function buildGraph(live: Live, turnId: string | null): Graph {
   const { spans, session } = live
   const mainId = mainSpanId(session.id)
   const blocks = new Map<string, AgentBlock>()
-  const addBlock = (span: Span) => blocks.set(span.id, { id: span.id, span, isMain: span.id === mainId, rows: [] })
+  const addBlock = (span: Span) =>
+    blocks.set(span.id, { id: span.id, span, isMain: span.id === mainId, rows: [], depth: new Map() })
 
   for (const s of spans.values()) if (s.kind === 'agent') addBlock(s)
   // A block's own span can lag behind its children (or never come, for main);
@@ -85,7 +111,7 @@ export function buildGraph(live: Live, turnId: string | null): Graph {
     rowOwner.set(s.id, owner)
     blocks.get(owner)!.rows.push(s)
   }
-  for (const b of blocks.values()) b.rows.sort(byStart)
+  for (const b of blocks.values()) nest(b, spans)
 
   const links = new Map<string, Link>()
   for (const b of blocks.values()) {

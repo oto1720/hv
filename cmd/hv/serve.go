@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/oto1720/hv/internal/ingest"
 	"github.com/oto1720/hv/internal/server"
@@ -19,6 +20,7 @@ import (
 func serve(args []string) error {
 	fl := flag.NewFlagSet("serve", flag.ContinueOnError)
 	addr := fl.String("addr", hvAddr(), "listen address (loopback only)")
+	redactOn := fl.Bool("redact", false, "strip prompt and tool bodies from imported transcripts")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
@@ -40,6 +42,11 @@ func serve(args []string) error {
 
 	hub := server.NewHub()
 	svc := ingest.NewService(st, hub.Publish)
+	if *redactOn {
+		svc.RedactTranscripts()
+	}
+	logErr := func(err error) { fmt.Fprintln(os.Stderr, "hv serve:", err) }
+	svc.Follow(transcriptDebounce, logErr)
 	n, err := svc.ImportSpool(filepath.Join(home, "spool"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "hv serve: spool:", err) // files left in place are retried next start
@@ -56,7 +63,32 @@ func serve(args []string) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "hv serve: http://%s (imported %d spooled events)\n", ln.Addr(), n)
+	go importOnStart(svc, logErr)
 	return http.Serve(ln, server.New(svc, st, hub, dist))
+}
+
+// transcriptDebounce is how long after the last Stop / SessionEnd of a
+// session its transcript is imported: Claude Code may still be appending.
+const transcriptDebounce = 2 * time.Second
+
+// importOnStart imports transcripts not yet (fully) imported, in the
+// background: each session appears as soon as its files are read.
+func importOnStart(svc *ingest.Service, logErr func(error)) {
+	root, err := claudeProjects()
+	if err != nil {
+		logErr(err)
+		return
+	}
+	if _, err := os.Stat(root); err != nil {
+		return // no transcripts on this machine
+	}
+	start := time.Now()
+	stats, err := svc.ImportTranscripts(root, false)
+	if err != nil {
+		logErr(err)
+	}
+	fmt.Fprintf(os.Stderr, "hv serve: transcripts: %d files, %d new records, %d sessions updated in %s\n",
+		stats.Files, stats.Records, stats.Sessions, time.Since(start).Round(time.Millisecond))
 }
 
 // requireLoopback refuses any listen address that is not 127.0.0.1, ::1 or

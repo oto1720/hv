@@ -26,7 +26,9 @@ function KindBadge({ span }: { span: Span }) {
   )
 }
 
-function Row({ span, data }: { span: Span; data: AgentNodeData }) {
+const INDENT = 16
+
+function Row({ span, depth, data }: { span: Span; depth: number; data: AgentNodeData }) {
   const cls = [
     'row',
     span.kind === 'skill' ? `row-skill row-${span.trigger ?? 'model'}` : '',
@@ -37,7 +39,12 @@ function Row({ span, data }: { span: Span; data: AgentNodeData }) {
   const detail = spanDetail(span, data.cwd)
   const name = span.kind === 'skill' && span.trigger === 'slash' ? `/${span.name}` : span.name
   return (
-    <div className={cls} onClick={() => data.onSelect(span.id)} title={detail || name}>
+    <div
+      className={cls}
+      style={depth ? { paddingLeft: 12 + depth * INDENT } : undefined}
+      onClick={() => data.onSelect(span.id)}
+      title={detail || name}
+    >
       <StatusMark span={span} />
       <KindBadge span={span} />
       <span className="row-name">{name}</span>
@@ -80,7 +87,7 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
       {block.rows.length === 0 ? (
         <div className="row row-empty">まだ呼び出しはありません</div>
       ) : (
-        block.rows.map((r) => <Row key={r.id} span={r} data={data} />)
+        block.rows.map((r) => <Row key={r.id} span={r} depth={block.depth.get(r.id) ?? 0} data={data} />)
       )}
     </div>
   )

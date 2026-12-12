@@ -20,6 +20,11 @@ export default function SessionList({ sessions, error, selectedId, onSelect }: P
             <span className="session-name" title={s.cwd}>
               {basename(s.cwd)}
             </span>
+            {s.has_hooks ? null : (
+              <span className="badge badge-history" title="hook を入れる前の記録。トランスクリプトから取り込みました">
+                履歴
+              </span>
+            )}
             {s.ended_at ? null : <span className="live-dot" title="実行中" />}
           </div>
           <div className="session-meta">

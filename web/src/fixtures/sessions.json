@@ -6,7 +6,8 @@
     "ended_at": null,
     "turn_count": 2,
     "span_count": 11,
-    "last_event_at": "2026-12-12T10:27:40+09:00"
+    "last_event_at": "2026-12-12T10:27:40+09:00",
+    "has_hooks": true
   },
   {
     "id": "old-21c9",
@@ -15,6 +16,7 @@
     "ended_at": "2026-12-11T18:05:30+09:00",
     "turn_count": 1,
     "span_count": 2,
-    "last_event_at": "2026-12-11T18:05:30+09:00"
+    "last_event_at": "2026-12-11T18:05:30+09:00",
+    "has_hooks": false
   }
 ]

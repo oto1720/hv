@@ -55,7 +55,7 @@ type Trigger string
 
 const (
 	TriggerNone  Trigger = ""
-	TriggerSlash Trigger = "slash" // UserPromptExpansion (typed /skill-name)
+	TriggerSlash Trigger = "slash" // UserPromptExpansion, or <command-name> + expansion in the transcript
 	TriggerModel Trigger = "model" // Skill tool call chosen by Claude
 )
 
@@ -65,7 +65,7 @@ type Status string
 const (
 	StatusRunning Status = "running"
 	StatusOK      Status = "ok"
-	StatusError   Status = "error"   // PostToolUseFailure
+	StatusError   Status = "error"   // PostToolUseFailure, or tool_result is_error
 	StatusPending Status = "pending" // PermissionRequest seen, no result yet
 )
 
@@ -125,10 +125,13 @@ func AgentSpanID(agentID string) string  { return "agent:" + agentID }
 func SlashSpanID(promptID string) string { return "slash:" + promptID }
 
 // Delta is what one processed event changed: the SSE "delta" message and the
-// unit the store upserts. Turns and Spans replace same-ID rows whole.
+// unit the store upserts. Turns and Spans replace same-ID rows whole. Reset
+// means the delta is the whole session: drop every turn and span not in it
+// (sent after a transcript import re-derives the session).
 type Delta struct {
 	SessionID string   `json:"session_id"`
 	Session   *Session `json:"session"`
 	Turns     []Turn   `json:"turns"`
 	Spans     []Span   `json:"spans"`
+	Reset     bool     `json:"reset,omitempty"`
 }

@@ -87,6 +87,15 @@ var migrations = []string{
 		evidence_span_ids TEXT NOT NULL,
 		message           TEXT
 	);`,
+	// How far each transcript file has been imported: only complete lines
+	// past offset are read next time.
+	`CREATE TABLE transcript_files (
+		path     TEXT PRIMARY KEY,
+		size     INTEGER NOT NULL,
+		mtime_ns INTEGER NOT NULL,
+		offset   INTEGER NOT NULL
+	);
+	CREATE INDEX raw_events_session_source ON raw_events(session_id, source);`,
 }
 
 type Store struct{ db *sql.DB }
@@ -144,12 +153,25 @@ func DedupKey(env model.Envelope) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// InsertRaw stores an envelope unless the same one is already stored.
-// eventName and sessionID are the parsed payload fields.
-func (s *Store) InsertRaw(env model.Envelope, eventName, sessionID string) (id int64, duplicate bool, err error) {
-	res, err := s.db.Exec(`INSERT INTO raw_events (dedup_key, received_at, source, event_name, session_id, payload_json)
-		VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (dedup_key) DO NOTHING`,
-		DedupKey(env), fmtTime(env.ReceivedAt), string(env.Source), eventName, sessionID, string(env.Payload))
+// Raw is one raw_events row to insert. Key dedups it: DedupKey for hook
+// envelopes, the record uuid for transcript records.
+type Raw struct {
+	Key       string
+	Env       model.Envelope
+	EventName string
+	SessionID string
+}
+
+const insertRaw = `INSERT INTO raw_events (dedup_key, received_at, source, event_name, session_id, payload_json)
+	VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (dedup_key) DO NOTHING`
+
+func insertArgs(r Raw) []any {
+	return []any{r.Key, fmtTime(r.Env.ReceivedAt), string(r.Env.Source), r.EventName, r.SessionID, string(r.Env.Payload)}
+}
+
+// InsertRaw stores a row unless one with the same key is already stored.
+func (s *Store) InsertRaw(r Raw) (id int64, duplicate bool, err error) {
+	res, err := s.db.Exec(insertRaw, insertArgs(r)...)
 	if err != nil {
 		return 0, false, err
 	}
@@ -160,10 +182,73 @@ func (s *Store) InsertRaw(env model.Envelope, eventName, sessionID string) (id i
 	return id, false, err
 }
 
-// EachRaw calls fn for every raw event in processing order (received_at,
-// then id).
-func (s *Store) EachRaw(fn func(id int64, env model.Envelope) error) error {
-	rows, err := s.db.Query(`SELECT id, received_at, source, payload_json FROM raw_events ORDER BY received_at, id`)
+// TranscriptFile is the import position of one transcript file.
+type TranscriptFile struct {
+	Size    int64
+	MtimeNS int64
+	Offset  int64
+}
+
+// TranscriptFile returns the stored position of path (zero if never seen).
+func (s *Store) TranscriptFile(path string) (TranscriptFile, error) {
+	var f TranscriptFile
+	err := s.db.QueryRow(`SELECT size, mtime_ns, offset FROM transcript_files WHERE path = ?`, path).Scan(&f.Size, &f.MtimeNS, &f.Offset)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TranscriptFile{}, nil
+	}
+	return f, err
+}
+
+// AddTranscript inserts rows and records path's new position in one
+// transaction, so a crash leaves either both or neither. Returns how many
+// rows were new.
+func (s *Store) AddTranscript(path string, pos TranscriptFile, rows []Raw) (added int, err error) {
+	err = s.inTx(func(tx *sql.Tx) error {
+		stmt, err := tx.Prepare(insertRaw)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for _, r := range rows {
+			res, err := stmt.Exec(insertArgs(r)...)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				added++
+			}
+		}
+		_, err = tx.Exec(`INSERT INTO transcript_files (path, size, mtime_ns, offset) VALUES (?, ?, ?, ?)
+			ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime_ns = excluded.mtime_ns, offset = excluded.offset`,
+			path, pos.Size, pos.MtimeNS, pos.Offset)
+		return err
+	})
+	return added, err
+}
+
+// SessionIDs lists every session that has raw events.
+func (s *Store) SessionIDs() ([]string, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT session_id FROM raw_events ORDER BY session_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// EachRaw calls fn for every raw event of one session in processing order
+// (received_at, then id).
+func (s *Store) EachRaw(sessionID string, fn func(id int64, env model.Envelope) error) error {
+	rows, err := s.db.Query(`SELECT id, received_at, source, payload_json FROM raw_events
+		WHERE session_id = ? ORDER BY received_at, id`, sessionID)
 	if err != nil {
 		return err
 	}
@@ -190,10 +275,12 @@ func (s *Store) ApplyDelta(d model.Delta) error {
 	return s.inTx(func(tx *sql.Tx) error { return upsert(tx, d) })
 }
 
+var derivedTables = []string{"sessions", "turns", "turn_prompts", "spans"}
+
 // ReplaceDerived swaps the whole projection for ds in one transaction.
 func (s *Store) ReplaceDerived(ds []model.Delta) error {
 	return s.inTx(func(tx *sql.Tx) error {
-		for _, t := range []string{"sessions", "turns", "turn_prompts", "spans"} {
+		for _, t := range derivedTables {
 			if _, err := tx.Exec(`DELETE FROM ` + t); err != nil {
 				return err
 			}
@@ -204,6 +291,23 @@ func (s *Store) ReplaceDerived(ds []model.Delta) error {
 			}
 		}
 		return nil
+	})
+}
+
+// ReplaceSession swaps one session's projection for d (a whole-session
+// delta), so turns and spans a re-derivation no longer produces disappear.
+func (s *Store) ReplaceSession(d model.Delta) error {
+	return s.inTx(func(tx *sql.Tx) error {
+		for _, t := range derivedTables {
+			col := "session_id"
+			if t == "sessions" {
+				col = "id"
+			}
+			if _, err := tx.Exec(`DELETE FROM `+t+` WHERE `+col+` = ?`, d.SessionID); err != nil {
+				return err
+			}
+		}
+		return upsert(tx, d)
 	})
 }
 
@@ -262,12 +366,14 @@ func upsert(tx *sql.Tx, d model.Delta) error {
 	return nil
 }
 
-// SessionSummary is one row of GET /api/sessions.
+// SessionSummary is one row of GET /api/sessions. HasHooks is false for a
+// session known only from its transcript (recorded before hooks were set up).
 type SessionSummary struct {
 	model.Session
 	TurnCount   int       `json:"turn_count"`
 	SpanCount   int       `json:"span_count"`
 	LastEventAt time.Time `json:"last_event_at"`
+	HasHooks    bool      `json:"has_hooks"`
 }
 
 // ListSessions returns every session, newest first.
@@ -275,7 +381,8 @@ func (s *Store) ListSessions() ([]SessionSummary, error) {
 	rows, err := s.db.Query(`SELECT s.id, s.cwd, s.started_at, s.ended_at, s.harness_version_id,
 		(SELECT COUNT(*) FROM turns t WHERE t.session_id = s.id),
 		(SELECT COUNT(*) FROM spans p WHERE p.session_id = s.id),
-		COALESCE((SELECT MAX(r.received_at) FROM raw_events r WHERE r.session_id = s.id), s.started_at)
+		COALESCE((SELECT MAX(r.received_at) FROM raw_events r WHERE r.session_id = s.id), s.started_at),
+		EXISTS (SELECT 1 FROM raw_events r WHERE r.session_id = s.id AND r.source = 'hook')
 		FROM sessions s ORDER BY s.started_at DESC, s.id`)
 	if err != nil {
 		return nil, err
@@ -286,7 +393,7 @@ func (s *Store) ListSessions() ([]SessionSummary, error) {
 		var row SessionSummary
 		var started, last string
 		var ended sql.NullString
-		if err := rows.Scan(&row.ID, &row.CWD, &started, &ended, &row.HarnessVersionID, &row.TurnCount, &row.SpanCount, &last); err != nil {
+		if err := rows.Scan(&row.ID, &row.CWD, &started, &ended, &row.HarnessVersionID, &row.TurnCount, &row.SpanCount, &last, &row.HasHooks); err != nil {
 			return nil, err
 		}
 		row.StartedAt = parseTime(started)

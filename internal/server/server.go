@@ -9,7 +9,9 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -38,6 +40,7 @@ func New(svc *ingest.Service, st *store.Store, hub *Hub, dist fs.FS) *echo.Echo 
 	e := echo.New()
 	e.HideBanner, e.HidePort = true, true
 	e.POST("/api/events", s.postEvent)
+	e.POST("/api/import", s.postImport)
 	e.GET("/api/sessions", s.listSessions)
 	e.GET("/api/sessions/:id", s.getSession)
 	e.GET("/api/stream", s.stream)
@@ -66,6 +69,26 @@ func (s *Server) postEvent(c echo.Context) error {
 		return err
 	}
 	return c.JSON(http.StatusOK, map[string]bool{"ok": true, "duplicate": dup})
+}
+
+// postImport imports transcripts under a local path (hv import forwards
+// here so the server stays the single writer).
+func (s *Server) postImport(c echo.Context) error {
+	var req struct {
+		Path   string `json:"path"`
+		Redact bool   `json:"redact"`
+	}
+	if err := json.NewDecoder(c.Request().Body).Decode(&req); err != nil || !filepath.IsAbs(req.Path) {
+		return echo.NewHTTPError(http.StatusBadRequest, "body must be {\"path\": <absolute path>, \"redact\": bool}")
+	}
+	if _, err := os.Stat(req.Path); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+	stats, err := s.svc.ImportTranscripts(req.Path, req.Redact)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+	}
+	return c.JSON(http.StatusOK, stats)
 }
 
 func (s *Server) listSessions(c echo.Context) error {

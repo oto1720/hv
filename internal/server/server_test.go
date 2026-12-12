@@ -188,3 +188,40 @@ func TestStaticFallback(t *testing.T) {
 		t.Fatalf("unknown api: %d", code)
 	}
 }
+
+func postImport(t *testing.T, ts *httptest.Server, body string) (int, map[string]any) {
+	t.Helper()
+	resp, err := http.Post(ts.URL+"/api/import", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func TestImportEndpoint(t *testing.T) {
+	ts := newServer(t, nil)
+	dir, _ := filepath.Abs(filepath.Join("..", "..", "testdata", "subagent", "transcript"))
+	req, _ := json.Marshal(map[string]any{"path": dir})
+	code, out := postImport(t, ts, string(req))
+	if code != 200 || out["records"].(float64) == 0 || out["sessions"] != float64(1) {
+		t.Fatalf("import: %d %v", code, out)
+	}
+	if code, out = postImport(t, ts, string(req)); code != 200 || out["records"] != float64(0) {
+		t.Fatalf("re-import: %d %v", code, out)
+	}
+	resp, _ := http.Get(ts.URL + "/api/sessions")
+	var list []map[string]any
+	json.NewDecoder(resp.Body).Decode(&list)
+	resp.Body.Close()
+	if len(list) != 1 || list[0]["has_hooks"] != false || list[0]["ended_at"] == nil {
+		t.Fatalf("list = %v", list)
+	}
+	for _, bad := range []string{`not json`, `{"path":"relative/dir"}`, `{"path":"/no/such/dir"}`} {
+		if code, _ := postImport(t, ts, bad); code != 400 {
+			t.Errorf("%s: got %d, want 400", bad, code)
+		}
+	}
+}

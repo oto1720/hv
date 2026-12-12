@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/oto1720/hv/internal/ingest"
 	"github.com/oto1720/hv/internal/ingest/ingesttest"
@@ -132,5 +134,37 @@ func TestImportSpoolThenRebuildMatchesLive(t *testing.T) {
 	l2, c2 := contents(t, spooled)
 	if !reflect.DeepEqual(l1, l2) || !reflect.DeepEqual(c1, c2) {
 		t.Fatal("spool import + rebuild differs from live ingest")
+	}
+}
+
+// With Follow on, a Stop hook imports its transcript_path (and subagents)
+// shortly after, and the session is re-derived with the transcript's spans.
+func TestStopImportsTranscript(t *testing.T) {
+	work := copyTree(t, transcriptDir("subagent"))
+	mains, _ := filepath.Glob(filepath.Join(work, "*.jsonl"))
+	st := openStore(t)
+	resets := make(chan model.Delta, 4)
+	svc := ingest.NewService(st, func(d model.Delta) {
+		if d.Reset {
+			resets <- d
+		}
+	})
+	svc.Follow(10*time.Millisecond, func(err error) { t.Error(err) })
+	session := strings.TrimSuffix(filepath.Base(mains[0]), ".jsonl")
+	stop, _ := json.Marshal(map[string]any{"hook_event_name": "Stop", "session_id": session, "prompt_id": "p", "transcript_path": mains[0]})
+	if _, err := svc.Ingest(model.Envelope{ReceivedAt: time.Now(), Source: model.SourceHook, Payload: stop}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case d := <-resets:
+		kinds := map[model.SpanKind]int{}
+		for _, sp := range d.Spans {
+			kinds[sp.Kind]++
+		}
+		if kinds[model.KindAgent] != 2 || kinds[model.KindTool] != 2 {
+			t.Fatalf("reset delta spans: %v", kinds)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not import the transcript")
 	}
 }

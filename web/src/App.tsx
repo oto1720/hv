@@ -7,7 +7,7 @@ import { useRoute } from './route'
 import SessionList from './SessionList'
 import SpanPanel from './SpanPanel'
 import Tree from './Tree'
-import type { SessionSummary } from './types'
+import type { SessionSummary, Turn } from './types'
 import { useLiveSession } from './useLiveSession'
 
 const POLL_MS = 5000
@@ -49,6 +49,19 @@ function truncate(s: string, n: number) {
   return line.length > n ? `${line.slice(0, n)}…` : line
 }
 
+// More turns than this and the turn tabs become a dropdown.
+const TAB_LIMIT = 8
+// A session with more spans than this opens on its latest turn: "すべて"
+// would lay out every call of a long session (thousands of rows) at once.
+const LARGE_SESSION = 300
+
+function initialTurn(live: Live): string | null {
+  if (live.spans.size <= LARGE_SESSION) return null
+  let last: Turn | null = null
+  for (const t of live.turns.values()) if (!last || t.index > last.index) last = t
+  return last?.id ?? null
+}
+
 function SessionView({ live, fresh, spanId, onSelectSpan, centerOn, onCentered }: {
   live: Live
   fresh: ReadonlySet<string>
@@ -57,8 +70,14 @@ function SessionView({ live, fresh, spanId, onSelectSpan, centerOn, onCentered }
   centerOn: string | null
   onCentered: () => void
 }) {
-  const [turnId, setTurnId] = useState<string | null>(null)
+  const [turnId, setTurnId] = useState<string | null>(() => initialTurn(live))
   const turns = useMemo(() => [...live.turns.values()].sort((a, b) => a.index - b.index), [live.turns])
+  const turnLabel = (t: Turn, i: number) => `ターン ${i + 1}: ${t.prompt === null ? '（本文なし）' : truncate(t.prompt, 24)}`
+
+  // A reset delta can re-split turns: a selected turn that no longer exists falls back to all.
+  useEffect(() => {
+    if (turnId !== null && !live.turns.has(turnId)) setTurnId(null)
+  }, [turnId, live.turns])
   const graph = useMemo(() => buildGraph(live, turnId), [live, turnId])
   const span = spanId ? live.spans.get(spanId) : undefined
   const onSelect = useCallback((id: string) => onSelectSpan(id), [onSelectSpan])
@@ -71,14 +90,27 @@ function SessionView({ live, fresh, spanId, onSelectSpan, centerOn, onCentered }
   return (
     <section className="session-view">
       <div className="turn-tabs">
-        <button className={turnId === null ? 'selected' : ''} onClick={() => setTurnId(null)}>
-          すべて
-        </button>
-        {turns.map((t, i) => (
-          <button key={t.id} className={turnId === t.id ? 'selected' : ''} onClick={() => setTurnId(t.id)} title={t.prompt ?? ''}>
-            ターン {i + 1}: {t.prompt === null ? '（本文なし）' : truncate(t.prompt, 24)}
-          </button>
-        ))}
+        {turns.length > TAB_LIMIT ? (
+          <select value={turnId ?? ''} onChange={(e) => setTurnId(e.target.value || null)}>
+            <option value="">すべて（{turns.length} ターン · span {live.spans.size}）</option>
+            {turns.map((t, i) => (
+              <option key={t.id} value={t.id}>
+                {turnLabel(t, i)}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <>
+            <button className={turnId === null ? 'selected' : ''} onClick={() => setTurnId(null)}>
+              すべて
+            </button>
+            {turns.map((t, i) => (
+              <button key={t.id} className={turnId === t.id ? 'selected' : ''} onClick={() => setTurnId(t.id)} title={t.prompt ?? ''}>
+                {turnLabel(t, i)}
+              </button>
+            ))}
+          </>
+        )}
       </div>
       {live.spans.size === 0 ? (
         <p className="notice">まだ記録がありません。Claude Code でプロンプトを送ると、ここにエージェントと skill が現れます。</p>

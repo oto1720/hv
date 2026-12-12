@@ -1,7 +1,8 @@
 import type { Delta, Session, SessionDetail, Span, Turn } from './types'
 
 // Live state of one session. Maps are keyed by id so a delta is a plain
-// upsert: the server always sends whole Turn/Span objects and never deletes.
+// upsert: the server always sends whole Turn/Span objects. It deletes only
+// by a reset delta, which carries the whole session.
 export interface Live {
   session: Session
   turns: Map<string, Turn>
@@ -20,6 +21,7 @@ export function fromSnapshot(snap: SessionDetail): Live {
 // delta twice, or an older delta after a newer snapshot, converges once the
 // later deltas arrive, because each one replaces whole objects.
 export function applyDelta(live: Live, d: Delta): Live {
+  if (d.reset) return fromSnapshot({ session: d.session ?? live.session, turns: d.turns ?? [], spans: d.spans ?? [] })
   const turns = d.turns?.length ? new Map(live.turns) : live.turns
   for (const t of d.turns ?? []) turns.set(t.id, t)
   const spans = d.spans?.length ? new Map(live.spans) : live.spans

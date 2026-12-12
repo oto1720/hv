@@ -20,6 +20,7 @@ export interface SessionSummary {
   turn_count: number
   span_count: number
   last_event_at: string
+  has_hooks: boolean // false: known only from its transcript (recorded before hooks)
 }
 
 export interface Turn {
@@ -59,6 +60,7 @@ export interface Delta {
   session: Session | null
   turns: Turn[] | null
   spans: Span[] | null
+  reset?: boolean // the delta is the whole session: drop turns/spans not in it
 }
 
 export const mainSpanId = (sessionId: string) => `main:${sessionId}`
