@@ -194,7 +194,7 @@ stdout が Claude のコンテキストに入るのは SessionStart / UserPrompt
 
 ## 6. 不明なこと
 
-- **プラグイン由来の skill**：`tool_input.skill` と `command_name` が `plugin:skill` の形になるかは、実データでは**未確認**です（`command_source: "plugin"` は公式の例にだけある）。
+- **プラグイン由来の skill**：トランスクリプトの `<command-name>` では `/pstack:poteto-mode` の形でした（フェーズ2で過去のトランスクリプトから確認）。hook の `command_name` と `tool_input.skill` での形は**未確認**です。
 - **同期実行のサブエージェントを並列に起動した場合**：`SubagentStart` の順番が Agent の `PreToolUse` の順番どおりかは**不明**です（今回の並列はバックグラウンドで動いた）。
 - **PostToolUseFailure、StopFailure、Interrupt、PreCompact / PostCompact、PermissionDenied** の実際のペイロードは**未観測**です（公式の仕様のみ）。
 - **エージェントチーム**（TaskCreated / TeammateIdle）は、今回の対象外として**未観測**です。
