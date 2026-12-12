@@ -263,14 +263,16 @@ func metaRow(f TranscriptFile, body []byte, mtime time.Time) (store.Raw, error) 
 	}, nil
 }
 
-// trimRecord is the record as stored. Always dropped: a thinking block's
-// signature (opaque base64, ~6% of record bytes, never read). Under redact
+// trimRecord is the record as stored. Always dropped, because hv never reads
+// them and the transcript on disk keeps them: a thinking block's signature
+// (opaque base64, ~6% of record bytes) and toolUseResult (a structured copy
+// of tool_result.content, ~30% of stored bytes). Under redact
 // the record is rebuilt from redactKeys only (fail-closed: a field Claude
 // Code adds later, like wireToolInputs that copies tool inputs, is dropped),
 // and its content keeps only what classifies it: a system prompt's prefix,
 // a typed command's name, tool names and keptToolInput.
 func trimRecord(line []byte, redact bool) ([]byte, error) {
-	if !redact && !bytes.Contains(line, []byte(`"signature"`)) {
+	if !redact && !bytes.Contains(line, []byte(`"signature"`)) && !bytes.Contains(line, []byte(`"toolUseResult"`)) {
 		return line, nil // verbatim: the common case costs no re-encode
 	}
 	dec := json.NewDecoder(bytes.NewReader(line))
@@ -279,6 +281,7 @@ func trimRecord(line []byte, redact bool) ([]byte, error) {
 	if err := dec.Decode(&rec); err != nil {
 		return nil, err
 	}
+	delete(rec, "toolUseResult")
 	msg, _ := rec["message"].(map[string]any)
 	if msg != nil {
 		blocks, _ := msg["content"].([]any)

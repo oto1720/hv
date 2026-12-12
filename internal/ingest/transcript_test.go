@@ -418,3 +418,29 @@ func TestRedactedImport(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Without redact, records are kept except the fields hv never reads and the
+// transcript on disk still has: toolUseResult and thinking signatures.
+func TestImportDropsUnreadCopies(t *testing.T) {
+	d, st := importScenario(t, "skill-model", false, false)
+	if got := render(d); got != strings.TrimPrefix(transcriptTrees["skill-model"], "\n") {
+		t.Fatalf("tree changed:\n%s", got)
+	}
+	sawToolResult := false
+	err := st.EachRaw(d.SessionID, func(_ int64, env model.Envelope) error {
+		p := string(env.Payload)
+		for _, dropped := range []string{`"toolUseResult"`, `"signature"`} {
+			if strings.Contains(p, dropped) {
+				t.Errorf("stored payload contains %s", dropped)
+			}
+		}
+		sawToolResult = sawToolResult || strings.Contains(p, `"tool_result"`)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sawToolResult {
+		t.Fatal("tool_result blocks were dropped too")
+	}
+}
