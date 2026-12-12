@@ -1,0 +1,1 @@
+{"agentType":"lister","isBuiltIn":false,"description":"List files in cwd","toolUseId":"toolu_014mCro1itoVrvef9gQdXrxt","parentAgentId":"a5027ca2a0e0ac8d7","spawnDepth":2,"requestShape":"foreground","requestNonInteractive":true,"model":"claude-sonnet-5-5","modelNotNamed":true,"pickedEffortModel":"claude-sonnet-5-5","finished":true}
