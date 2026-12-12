@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Builds the phase-0 lab project: every hook event runs `hv dump <Event>`,
+# (or `hv hook` for every event with MODE=hook),
 # plus one subagent and two skills (one model-invocable, one slash-only).
 set -euo pipefail
 LAB=${1:-$HOME/hv-lab}
 HV=${HV_BIN:-$(command -v hv)}
+MODE=${MODE:-dump}
 
 # WorktreeCreate is left out on purpose: its command hook must print the
 # worktree path on stdout, so a silent dump hook would break worktree creation.
@@ -18,9 +20,9 @@ mkdir -p "$LAB/.claude/agents" "$LAB/.claude/skills/haiku-poet" "$LAB/.claude/sk
 cd "$LAB"
 [ -d .git ] || git init -q
 
-printf '%s\n' "${EVENTS[@]}" | jq -R . | jq -s --arg hv "$HV" '{
+printf '%s\n' "${EVENTS[@]}" | jq -R . | jq -s --arg hv "$HV" --arg mode "$MODE" '{
   permissions: {allow: ["Bash(ls *)", "Bash(ls)", "Bash(wc *)", "Bash(git branch *)", "Write", "Edit", "Read"]},
-  hooks: (map({key: ., value: [{matcher: "*", hooks: [{type: "command", command: $hv, args: ["dump", .]}]}]}) | from_entries)
+  hooks: (map({key: ., value: [{matcher: "*", hooks: [{type: "command", command: $hv, args: (if $mode == "hook" then ["hook"] else ["dump", .] end)}]}]}) | from_entries)
 }' > .claude/settings.json
 
 cat > .claude/agents/lister.md <<'EOF'

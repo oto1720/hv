@@ -102,7 +102,7 @@ WorktreeCreate だけ登録しなかった理由は、その command hook が wo
 | サブエージェントを生んだ Agent ツール呼び出し（`toolUseId`）、親（`parentAgentId`）、深さ（`spawnDepth`）、`isBuiltIn`、`description`、`model` | `subagents/agent-<id>.meta.json` | `PostToolUse(Agent).tool_response.agentId` で後から分かる |
 | **skill の影響範囲**：skill を読み込んだあとの assistant メッセージに付く `attributionSkill: "<skill>"`（main だけ） | main の `.jsonl` の assistant レコード | なし。hook では、skill のあとのツール呼び出しがその skill によるものかは分からない |
 | サブエージェントの中では、`attributionSkill` の代わりに `attributionAgent` が付く。サブエージェントの中で skill を呼んだあとも `attributionSkill` は付かなかった | `subagents/*.jsonl` | なし |
-| ターンの起点：`turnOrigin`（`human` / `sdk` / `peer` / `task_notification`）、`origin.kind`、`promptSource`（`typed` / `system` / `sdk`） | user レコード | なし。`UserPromptSubmit.prompt` の先頭が `<task-notification>` や `Another Claude session sent a message` かどうかで推測はできる |
+| ターンの起点：`turnOrigin`（`human` / `sdk` / `peer` / `task_notification`）、`origin.kind`、`promptSource`（`typed` / `system` / `sdk`） | user レコード | なし。`UserPromptSubmit.prompt` の先頭が `<task-notification>` や `<agent-message ` かどうかで推測はできる |
 | レコードごとの `timestamp`、`uuid` / `parentUuid` の鎖 | 全レコード | **hook のペイロードには時刻がない**。受け取った時刻を hv 側で付ける必要がある |
 | assistant の本文、thinking、`message.usage`（トークン数）、`requestId` | assistant レコード | 一部だけ `last_assistant_message` にある |
 | `isSidechain: true` と `agentId`（サブエージェントのレコード） | `subagents/*.jsonl` | hook の `agent_id` |
@@ -119,7 +119,7 @@ WorktreeCreate だけ登録しなかった理由は、その command hook が wo
 
 1. **ターンの単位**
    - バックグラウンドのサブエージェントが終わると、その報告が `UserPromptSubmit` として届き、新しい `prompt_id` と `Stop` が来ます。
-   - `-p` では `<task-notification>` で届き、対話モードでは `Another Claude session sent a message:` と `SubagentHandback` ツールで届きます（`testdata/parallel-subagents`, `testdata/interactive`）。
+   - `-p` では `<task-notification>` で届き、対話モードでは `SubagentHandback` ツールのあと、`<agent-message from="<agent_id>">` で始まるプロンプトで届きます（トランスクリプトでは、同じ発言の先頭に `Another Claude session sent a message:` が付く）（`testdata/parallel-subagents`, `testdata/interactive`）。
    - ユーザーのターンだけを数えるには、トランスクリプトの `turnOrigin` を使うのが確実です。hook だけで判断するなら、prompt の先頭の文字列で推測することになります。
 2. **`prompt_id` がターンの ID**
    - `UserPromptSubmit` から `Stop` までのイベントは、同じ `prompt_id` を持ちます。トランスクリプトの `promptId` / `turnPromptId` とも一致します。

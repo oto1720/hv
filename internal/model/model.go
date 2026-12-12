@@ -123,3 +123,12 @@ type Span struct {
 func MainSpanID(sessionID string) string { return "main:" + sessionID }
 func AgentSpanID(agentID string) string  { return "agent:" + agentID }
 func SlashSpanID(promptID string) string { return "slash:" + promptID }
+
+// Delta is what one processed event changed: the SSE "delta" message and the
+// unit the store upserts. Turns and Spans replace same-ID rows whole.
+type Delta struct {
+	SessionID string   `json:"session_id"`
+	Session   *Session `json:"session"`
+	Turns     []Turn   `json:"turns"`
+	Spans     []Span   `json:"spans"`
+}

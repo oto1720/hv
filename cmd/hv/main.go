@@ -9,12 +9,23 @@ import (
 	"time"
 )
 
+const usage = "usage: hv serve [--addr host:port] | hv hook [--redact] | hv dump <EventName>"
+
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: hv dump <EventName>")
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "hook":
+		// Fail-open: whatever happens, exit 0 and print nothing to stdout.
+		hook(os.Stdin, os.Args[2:])
+		os.Exit(0)
+	case "serve":
+		if err := serve(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "hv serve:", err)
+			os.Exit(1)
+		}
 	case "dump":
 		event := "unknown"
 		if len(os.Args) > 2 {
@@ -26,6 +37,7 @@ func main() {
 		os.Exit(0)
 	default:
 		fmt.Fprintln(os.Stderr, "unknown command:", os.Args[1])
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 }
@@ -58,4 +70,11 @@ func hvHome() (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".hv"), nil
+}
+
+func hvAddr() string {
+	if a := os.Getenv("HV_ADDR"); a != "" {
+		return a
+	}
+	return "127.0.0.1:7878"
 }
