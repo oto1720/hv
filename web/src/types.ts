@@ -145,3 +145,80 @@ export interface Verdicts {
   errors: RulesError[]
   verdicts: Verdict[]
 }
+
+// GET /api/versions and GET /api/compare (docs/api.md).
+
+export interface VersionStats extends VersionRef {
+  sessions: number
+  turns: number
+}
+
+export interface CompareSide extends VersionRef {
+  sessions: number
+  turns: number
+  tool_calls: number
+  tools_per_turn_mean: number | null // null: the version has no turns
+  tools_per_turn_median: number | null
+}
+
+export interface FileChange {
+  change: 'added' | 'removed' | 'changed'
+  kind: string
+  scope: Scope
+  plugin?: string
+  path: string
+  name: string
+  hash_a?: string
+  hash_b?: string
+  description_a?: string
+  description_b?: string
+  version_a?: string
+  version_b?: string
+}
+
+export type Presence = 'defined' | 'builtin' | 'undefined' | 'absent'
+
+export interface Invocations {
+  presence: Presence
+  count: number
+  turns: number // turns that invoked it at least once
+  slash_turns: number
+  model_turns: number
+  rate: number | null // turns / the version's turns; null: no turns
+  slash_rate: number | null
+  model_rate: number | null
+}
+
+export interface InvocationRow {
+  kind: string // agent / skill / command
+  name: string
+  scope?: Scope
+  description?: string
+  a: Invocations
+  b: Invocations
+}
+
+export interface Tally {
+  pass: number
+  fail: number
+  unknown: number
+  pass_rate: number | null // pass / (pass + fail)
+}
+
+export interface RuleRow {
+  rule: string
+  a: Tally
+  b: Tally
+}
+
+export interface Comparison {
+  cwd: string
+  a: CompareSide
+  b: CompareSide
+  rules_path: string
+  rules_found: boolean
+  rule_errors: RulesError[]
+  files: FileChange[]
+  invocations: InvocationRow[]
+  rules: RuleRow[]
+}

@@ -1,4 +1,4 @@
-# hv HTTP API（フェーズ4）
+# hv HTTP API（フェーズ5）
 
 サーバーは `127.0.0.1:7878`（`HV_ADDR` で変更）だけで待ち受ける。型は `internal/model` の JSON タグに従う。
 
@@ -77,6 +77,44 @@ cwd のハーネスの、定義ごとの呼び出し回数。`since` を省く�
 - 名前の正規化：プラグインのものは `<plugin>:<name>` で定義されている。span の名前がこれと一致するか、`<name>` だけで、それを定義しているプラグインが1つで、プラグイン以外に同じ名前の定義が無いときに一致とする。skill と command に同じ名前があれば両方に数える。
 - `builtin_invoked`：定義にないが Claude Code のものと分かる名前。agent は `agent_listing_delta.builtInTypes` にあるか meta.json の `isBuiltIn`。skill には目印がないため、トランスクリプトの `skill_listing` に `:` なしで出ていて、今も過去のバージョンにも定義が無いものを組み込みとする（推測）。それ以外は `undefined_invoked`。
 - 400：`cwd` が絶対パスでない、`since` が RFC 3339 でない。
+
+## GET /api/versions?cwd=<絶対パス>
+
+cwd の記録済みのバージョン。`last_seen_at` が新しい順。
+
+```json
+[{"id": 7, "hash": "...", "git_commit": "...", "captured_at": "...", "last_seen_at": "...", "sessions": 5, "turns": 5}]
+```
+
+- `sessions` はそのバージョンに紐づいたセッション（`session.harness_version_id`）の数、`turns` はそのターンの合計。
+- 400：`cwd` が絶対パスでない。
+
+## GET /api/compare?cwd=<絶対パス>&a=<id>&b=<id>
+
+同じ cwd の2つのバージョンを比べる。数えるのは、それぞれのバージョンに紐づいたセッションだけ。統計的な検定はしない。
+
+```json
+{"cwd": "...",
+ "a": {...VersionRef, "sessions": 5, "turns": 5, "tool_calls": 12, "tools_per_turn_mean": 2.4, "tools_per_turn_median": 2},
+ "b": {...},
+ "rules_path": "/Users/me/proj/.claude/hv.expect.yaml", "rules_found": true, "rule_errors": [],
+ "files": [{"change": "changed", "kind": "skill", "scope": "project", "path": ".claude/skills/haiku-poet/SKILL.md", "name": "haiku-poet",
+            "hash_a": "...", "hash_b": "...", "description_a": "...", "description_b": "..."}],
+ "invocations": [{"kind": "skill", "name": "haiku-poet", "scope": "project", "description": "...",
+                  "a": {"presence": "defined", "count": 5, "turns": 5, "slash_turns": 0, "model_turns": 5, "rate": 1, "slash_rate": 0, "model_rate": 1},
+                  "b": {...}}],
+ "rules": [{"rule": "詩はskillで", "a": {"pass": 5, "fail": 0, "unknown": 0, "pass_rate": 1}, "b": {...}}]}
+```
+
+- `files`：両方のインベントリの定義を `(scope, plugin, path, kind)` で突き合わせ、`hash` が違えば `changed`、片方にしか無ければ `added` / `removed`。本文は保存していないので、行の差分は出せない。変わったのが分かるのは `hash`、`description`、プラグインの `version` だけ。並びは scope、plugin、path の順。
+- `invocations`：両方のインベントリの agent / skill / command と、定義にないのに呼ばれた名前を1行ずつ。名前の突き合わせと組み込みの見分け方はカバレッジと同じ。行は `(kind, name)` で、定義にない名前の `kind` は span の種類（`agent` / `skill`）。片方で定義されていて、もう片方で定義なしに呼ばれた名前も1行になる。
+  - `presence`：`defined`（そのバージョンが定義している）/ `builtin` / `undefined`（定義になく呼ばれた）/ `absent`（定義になく呼ばれてもいない）。
+  - `turns` は1回以上呼んだターンの数、`count` は呼び出しの数。`rate` は `turns / そのバージョンのターン数`。`slash_turns` / `model_turns` は呼ばれ方ごと（同じターンに両方あれば両方に数える）。ターンが0のバージョンでは率は `null`。
+  - 並びは agent、skill、command の順、その中は名前順。
+- `rules`：**いまの** `hv.expect.yaml` で両方のセッションを判定する（GET /api/sessions/:id/verdicts と同じ判定）。`pass_rate` は `pass / (pass + fail)` で、`unknown` は含めない。どちらも0なら `null`。ファイルが無ければ `rules_found: false`、書き間違いなら `rule_errors` に行番号付きで入り、どちらも `rules: []`。
+- `tools_per_turn_*`：そのバージョンのターンごとの `kind: tool` の span の数（サブエージェントの中も含む）の平均と中央値。ターンが0なら `null`。
+- ターンは `origin` を問わずすべて数える。セッションはあってもターンが0なら、`sessions` にだけ数える。
+- 400：`cwd` が絶対パスでない、`a` か `b` が整数でない。404：バージョンが無い、または別の cwd のもの。
 
 ## GET /api/sessions
 

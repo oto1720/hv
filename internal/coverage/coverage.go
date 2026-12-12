@@ -61,30 +61,10 @@ type Report struct {
 // reads, now or in a past inventory (a skill since deleted or renamed was
 // listed too). Every other unmatched name is undefined.
 func Compute(inv model.Inventory, spans []model.Span, listings []json.RawMessage, past []model.Inventory) Report {
+	m := NewMatcher(inv, listings, past)
 	r := Report{Items: []Item{}, NeverInvoked: []Item{}, UndefinedInvoked: []Unmatched{}, BuiltinInvoked: []Unmatched{}}
-	for _, d := range inv.Definitions {
-		if d.Invocable() {
-			r.Items = append(r.Items, Item{Definition: d})
-		}
-	}
-	sort.SliceStable(r.Items, func(i, j int) bool {
-		a, b := r.Items[i], r.Items[j]
-		if kindOrder[a.Kind] != kindOrder[b.Kind] {
-			return kindOrder[a.Kind] < kindOrder[b.Kind]
-		}
-		if scopeOrder[a.Scope] != scopeOrder[b.Scope] {
-			return scopeOrder[a.Scope] < scopeOrder[b.Scope]
-		}
-		return a.Name < b.Name
-	})
-	idx := newIndex(r.Items)
-	seen := parseListings(listings)
-	for _, p := range past {
-		for _, d := range p.Definitions {
-			if d.Invocable() {
-				seen.defined[d.Name] = true
-			}
-		}
+	for _, d := range m.Definitions() {
+		r.Items = append(r.Items, Item{Definition: d})
 	}
 
 	type key struct {
@@ -95,10 +75,10 @@ func Compute(inv model.Inventory, spans []model.Span, listings []json.RawMessage
 	unmatchedSessions := map[key]map[string]bool{}
 	builtin := map[key]bool{}
 	for _, sp := range spans {
-		if sp.Name == "" || sp.ID == model.MainSpanID(sp.SessionID) || (sp.Kind != model.KindAgent && sp.Kind != model.KindSkill) {
+		if !Invocation(sp) {
 			continue
 		}
-		if hits := idx.resolve(sp.Kind, sp.Name); len(hits) > 0 {
+		if hits := m.Resolve(sp); len(hits) > 0 {
 			for _, i := range hits {
 				it := &r.Items[i]
 				it.Counts.Total++
@@ -128,7 +108,7 @@ func Compute(inv model.Inventory, spans []model.Span, listings []json.RawMessage
 		if sp.StartedAt.After(u.LastInvokedAt) {
 			u.LastInvokedAt = sp.StartedAt
 		}
-		builtin[k] = builtin[k] || spanBuiltIn(sp) || seen.builtIn(sp.Kind, sp.Name)
+		builtin[k] = builtin[k] || m.BuiltIn(sp)
 	}
 	for k, u := range unmatched {
 		if builtin[k] {
@@ -156,6 +136,62 @@ func Compute(inv model.Inventory, spans []model.Span, listings []json.RawMessage
 	return r
 }
 
+// Invocation reports whether sp invokes an agent or a skill: a named agent
+// or skill span other than the session's main agent.
+func Invocation(sp model.Span) bool {
+	return sp.Name != "" && sp.ID != model.MainSpanID(sp.SessionID) && (sp.Kind == model.KindAgent || sp.Kind == model.KindSkill)
+}
+
+// Matcher resolves invocation spans against one inventory, with the
+// matching and built-in rules Compute documents.
+type Matcher struct {
+	defs []model.Definition
+	idx  index
+	seen listed
+}
+
+func NewMatcher(inv model.Inventory, listings []json.RawMessage, past []model.Inventory) *Matcher {
+	defs := []model.Definition{}
+	for _, d := range inv.Definitions {
+		if d.Invocable() {
+			defs = append(defs, d)
+		}
+	}
+	sort.SliceStable(defs, func(i, j int) bool {
+		a, b := defs[i], defs[j]
+		if kindOrder[a.Kind] != kindOrder[b.Kind] {
+			return kindOrder[a.Kind] < kindOrder[b.Kind]
+		}
+		if scopeOrder[a.Scope] != scopeOrder[b.Scope] {
+			return scopeOrder[a.Scope] < scopeOrder[b.Scope]
+		}
+		return a.Name < b.Name
+	})
+	seen := parseListings(listings)
+	for _, p := range past {
+		for _, d := range p.Definitions {
+			if d.Invocable() {
+				seen.defined[d.Name] = true
+			}
+		}
+	}
+	return &Matcher{defs: defs, idx: newIndex(defs), seen: seen}
+}
+
+// Definitions are the inventory's agents, skills and commands: agents
+// first, then skills, then commands; project scope first, then by name.
+func (m *Matcher) Definitions() []model.Definition { return m.defs }
+
+// Resolve returns the indexes in Definitions that sp names; none when it
+// names no definition.
+func (m *Matcher) Resolve(sp model.Span) []int { return m.idx.resolve(sp.Kind, sp.Name) }
+
+// BuiltIn reports whether sp, which names no definition, invokes something
+// Claude Code ships.
+func (m *Matcher) BuiltIn(sp model.Span) bool {
+	return spanBuiltIn(sp) || m.seen.builtIn(sp.Kind, sp.Name)
+}
+
 var kindOrder = map[model.DefKind]int{model.DefAgent: 0, model.DefSkill: 1, model.DefCommand: 2}
 
 var scopeOrder = map[model.Scope]int{model.ScopeProject: 0, model.ScopeUser: 1, model.ScopePlugin: 2}
@@ -169,14 +205,14 @@ var spanKinds = map[model.SpanKind][]model.DefKind{
 type index struct {
 	exact map[model.SpanKind]map[string][]int
 	bare  map[model.SpanKind]map[string][]int // plugin components by the name after "<plugin>:"
-	items []Item
+	defs  []model.Definition
 }
 
-func newIndex(items []Item) index {
-	ix := index{exact: map[model.SpanKind]map[string][]int{}, bare: map[model.SpanKind]map[string][]int{}, items: items}
+func newIndex(defs []model.Definition) index {
+	ix := index{exact: map[model.SpanKind]map[string][]int{}, bare: map[model.SpanKind]map[string][]int{}, defs: defs}
 	for sk, kinds := range spanKinds {
 		ix.exact[sk], ix.bare[sk] = map[string][]int{}, map[string][]int{}
-		for i, it := range items {
+		for i, it := range defs {
 			if !contains(kinds, it.Kind) {
 				continue
 			}
@@ -195,7 +231,7 @@ func (ix index) resolve(kind model.SpanKind, name string) []int {
 	}
 	hits := ix.bare[kind][name]
 	for _, i := range hits {
-		if ix.items[i].Plugin != ix.items[hits[0]].Plugin {
+		if ix.defs[i].Plugin != ix.defs[hits[0]].Plugin {
 			return nil // two plugins define it: ambiguous
 		}
 	}

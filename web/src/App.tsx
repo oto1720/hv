@@ -11,6 +11,7 @@ import SpanPanel from './SpanPanel'
 import Tree from './Tree'
 import type { SessionSummary, Turn } from './types'
 import { useLiveSession } from './useLiveSession'
+import VersionsView from './Versions'
 
 const POLL_MS = 5000
 
@@ -258,6 +259,7 @@ export default function App({ source }: { source: Source }) {
   const last = useRef<Record<Route['view'], Route>>({
     sessions: { view: 'sessions', sessionId: null, spanId: null, tab: 'tree' },
     coverage: { view: 'coverage', cwd: null },
+    versions: { view: 'versions', cwd: null, a: null, b: null },
   })
   last.current[route.view] = route
   const tab = (view: Route['view'], label: string) => (
@@ -272,10 +274,19 @@ export default function App({ source }: { source: Source }) {
         <nav className="view-tabs">
           {tab('sessions', 'セッション')}
           {tab('coverage', 'カバレッジ')}
+          {tab('versions', 'バージョン比較')}
         </nav>
       </header>
       {route.view === 'coverage' ? (
         <CoverageView source={source} cwd={route.cwd} onSelectProject={(cwd, replace) => navigate({ view: 'coverage', cwd }, replace)} />
+      ) : route.view === 'versions' ? (
+        <VersionsView
+          source={source}
+          cwd={route.cwd}
+          a={route.a}
+          b={route.b}
+          onChange={(cwd, a, b, replace) => navigate({ view: 'versions', cwd, a, b }, replace)}
+        />
       ) : (
         <Sessions source={source} route={route} navigate={navigate} external={external} />
       )}

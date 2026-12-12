@@ -1,4 +1,4 @@
-import type { Coverage, Delta, Project, SessionDetail, SessionSummary, Verdicts } from './types'
+import type { Comparison, Coverage, Delta, Project, SessionDetail, SessionSummary, Verdicts, VersionStats } from './types'
 
 export class NotFoundError extends Error {}
 
@@ -17,6 +17,8 @@ export interface Source {
   // since: RFC 3339, null = every session.
   getCoverage(cwd: string, since: string | null): Promise<Coverage>
   getVerdicts(sessionId: string): Promise<Verdicts>
+  listVersions(cwd: string): Promise<VersionStats[]>
+  compare(cwd: string, a: number, b: number): Promise<Comparison>
 }
 
 async function getJSON<T>(url: string): Promise<T> {
@@ -56,4 +58,6 @@ export const httpSource: Source = {
       errors: v.errors ?? [],
       verdicts: (v.verdicts ?? []).map((x) => ({ ...x, evidence_span_ids: x.evidence_span_ids ?? [] })),
     })),
+  listVersions: (cwd) => getJSON<VersionStats[] | null>(`/api/versions?${new URLSearchParams({ cwd })}`).then((x) => x ?? []),
+  compare: (cwd, a, b) => getJSON<Comparison>(`/api/compare?${new URLSearchParams({ cwd, a: String(a), b: String(b) })}`),
 }

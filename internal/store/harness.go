@@ -181,3 +181,69 @@ func (s *Store) RawPayloads(cwd, eventName string) ([]json.RawMessage, error) {
 	}
 	return out, rows.Err()
 }
+
+// VersionStats is one row of GET /api/versions: a recorded version of a cwd
+// with the sessions linked to it and their turns.
+type VersionStats struct {
+	VersionRef
+	Sessions int `json:"sessions"`
+	Turns    int `json:"turns"`
+}
+
+// Versions lists cwd's recorded versions, the one seen last first.
+func (s *Store) Versions(cwd string) ([]VersionStats, error) {
+	rows, err := s.db.Query(`SELECT v.id, v.hash, v.git_commit, v.captured_at, v.last_seen_at,
+			(SELECT COUNT(*) FROM sessions s WHERE s.harness_version_id = v.id),
+			(SELECT COUNT(*) FROM turns t JOIN sessions s ON s.id = t.session_id WHERE s.harness_version_id = v.id)
+		FROM harness_versions v WHERE v.cwd = ? ORDER BY v.last_seen_at DESC, v.id DESC`, cwd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []VersionStats{}
+	for rows.Next() {
+		var v VersionStats
+		var captured, seen string
+		if err := rows.Scan(&v.ID, &v.Hash, &v.GitCommit, &captured, &seen, &v.Sessions, &v.Turns); err != nil {
+			return nil, err
+		}
+		v.CapturedAt, v.LastSeenAt = parseTime(captured), parseTime(seen)
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// HarnessVersion returns the version with id; ErrNotFound when there is none.
+func (s *Store) HarnessVersion(id int64) (model.HarnessVersion, error) {
+	var v model.HarnessVersion
+	var captured, last, body string
+	err := s.db.QueryRow(`SELECT id, cwd, hash, git_commit, captured_at, last_seen_at, inventory_json
+		FROM harness_versions WHERE id = ?`, id).
+		Scan(&v.ID, &v.CWD, &v.Hash, &v.GitCommit, &captured, &last, &body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return v, ErrNotFound
+	}
+	if err != nil {
+		return v, err
+	}
+	v.CapturedAt, v.LastSeenAt = parseTime(captured), parseTime(last)
+	return v, json.Unmarshal([]byte(body), &v.Inventory)
+}
+
+// VersionSessionIDs returns the sessions linked to version id, oldest first.
+func (s *Store) VersionSessionIDs(id int64) ([]string, error) {
+	rows, err := s.db.Query(`SELECT id FROM sessions WHERE harness_version_id = ? ORDER BY started_at, id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var sid string
+		if err := rows.Scan(&sid); err != nil {
+			return nil, err
+		}
+		out = append(out, sid)
+	}
+	return out, rows.Err()
+}

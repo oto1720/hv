@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/oto1720/hv/internal/ingest"
 	"github.com/oto1720/hv/internal/model"
 	"github.com/oto1720/hv/internal/store"
+	"github.com/oto1720/hv/internal/versiondiff"
 )
 
 const notBuilt = "フロントがビルドされていません（make web）\n"
@@ -50,6 +52,8 @@ func New(svc *ingest.Service, st *store.Store, hub *Hub, dist fs.FS) *echo.Echo 
 	e.GET("/api/projects", s.listProjects)
 	e.GET("/api/coverage", s.getCoverage)
 	e.POST("/api/index", s.postIndex)
+	e.GET("/api/versions", s.listVersions)
+	e.GET("/api/compare", s.getCompare)
 	e.Any("/api/*", func(c echo.Context) error { return echo.ErrNotFound })
 	e.GET("/*", s.static)
 	return e
@@ -141,19 +145,30 @@ func (s *Server) getVerdicts(c echo.Context) error {
 		return c.JSON(http.StatusOK, resp)
 	}
 	resp.RulesPath = expect.Path(ss.CWD)
-	rules, err := expect.Load(resp.RulesPath)
-	var perr *expect.Errors
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case errors.As(err, &perr):
-		resp.RulesFound, resp.Errors = true, perr.List
-	case err != nil:
-		resp.RulesFound, resp.Errors = true, []expect.Error{{Message: err.Error()}}
-	default:
-		resp.RulesFound, resp.RuleCount = true, len(rules)
+	var rules expect.Rules
+	rules, resp.RulesFound, resp.Errors = loadRules(resp.RulesPath)
+	if len(resp.Errors) == 0 {
+		resp.RuleCount = len(rules)
 		resp.Verdicts = expect.Evaluate(rules, ss, turns, spans)
 	}
 	return c.JSON(http.StatusOK, resp)
+}
+
+// loadRules reads a rules file fresh. found is false when it does not
+// exist; errs lists every parse error (line 0: unreadable), and rules is
+// nil unless errs is empty.
+func loadRules(path string) (rules expect.Rules, found bool, errs []expect.Error) {
+	rules, err := expect.Load(path)
+	var perr *expect.Errors
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, false, []expect.Error{}
+	case errors.As(err, &perr):
+		return nil, true, perr.List
+	case err != nil:
+		return nil, true, []expect.Error{{Message: err.Error()}}
+	}
+	return rules, true, []expect.Error{}
 }
 
 func (s *Server) listProjects(c echo.Context) error {
@@ -225,6 +240,102 @@ func (s *Server) getCoverage(c echo.Context) error {
 	}
 	resp.Report = coverage.Compute(inv, spans, listings, past)
 	return c.JSON(http.StatusOK, resp)
+}
+
+func (s *Server) listVersions(c echo.Context) error {
+	cwd := c.QueryParam("cwd")
+	if !filepath.IsAbs(cwd) {
+		return echo.NewHTTPError(http.StatusBadRequest, "cwd must be an absolute path")
+	}
+	list, err := s.st.Versions(cwd)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, list)
+}
+
+// compareSide is one compared version: the version and its sample.
+type compareSide struct {
+	store.VersionRef
+	versiondiff.Summary
+}
+
+// compareResponse is GET /api/compare. Rules come from the current
+// <cwd>/.claude/hv.expect.yaml for both sides; a file that is missing
+// (RulesFound false) or does not parse (RuleErrors) gives no rule rows.
+type compareResponse struct {
+	CWD         string                      `json:"cwd"`
+	A           compareSide                 `json:"a"`
+	B           compareSide                 `json:"b"`
+	RulesPath   string                      `json:"rules_path"`
+	RulesFound  bool                        `json:"rules_found"`
+	RuleErrors  []expect.Error              `json:"rule_errors"`
+	Files       []versiondiff.FileChange    `json:"files"`
+	Invocations []versiondiff.InvocationRow `json:"invocations"`
+	Rules       []versiondiff.RuleRow       `json:"rules"`
+}
+
+func (s *Server) getCompare(c echo.Context) error {
+	cwd := c.QueryParam("cwd")
+	if !filepath.IsAbs(cwd) {
+		return echo.NewHTTPError(http.StatusBadRequest, "cwd must be an absolute path")
+	}
+	var in versiondiff.Input
+	var refs [2]store.VersionRef
+	for i, q := range []string{"a", "b"} {
+		id, err := strconv.ParseInt(c.QueryParam(q), 10, 64)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, q+" must be a version id")
+		}
+		v, err := s.st.HarnessVersion(id)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && v.CWD != cwd) {
+			return echo.NewHTTPError(http.StatusNotFound, fmt.Sprintf("version %d of %s not found", id, cwd))
+		}
+		if err != nil {
+			return err
+		}
+		side, err := s.versionInput(v)
+		if err != nil {
+			return err
+		}
+		refs[i] = store.Ref(v)
+		if i == 0 {
+			in.A = side
+		} else {
+			in.B = side
+		}
+	}
+	var err error
+	if in.Listings, err = s.st.RawPayloads(cwd, ingest.EvTranscriptAttachment); err != nil {
+		return err
+	}
+	if in.Past, err = s.st.HarnessInventories(cwd); err != nil {
+		return err
+	}
+	resp := compareResponse{CWD: cwd, RulesPath: expect.Path(cwd)}
+	in.Rules, resp.RulesFound, resp.RuleErrors = loadRules(resp.RulesPath)
+	r := versiondiff.Compare(in)
+	resp.A = compareSide{refs[0], r.A}
+	resp.B = compareSide{refs[1], r.B}
+	resp.Files, resp.Invocations, resp.Rules = r.Files, r.Invocations, r.Rules
+	return c.JSON(http.StatusOK, resp)
+}
+
+// versionInput loads v's inventory and every session linked to it.
+func (s *Server) versionInput(v model.HarnessVersion) (versiondiff.Version, error) {
+	ids, err := s.st.VersionSessionIDs(v.ID)
+	if err != nil {
+		return versiondiff.Version{}, err
+	}
+	out := versiondiff.Version{Inventory: v.Inventory}
+	for _, id := range ids {
+		ss, turns, spans, err := s.st.GetSession(id)
+		if err != nil {
+			return out, err
+		}
+		out.Sessions = append(out.Sessions, versiondiff.Session{Session: ss, Turns: turns, Spans: spans})
+	}
+	return out, nil
 }
 
 // postIndex records the harness version of a project (hv index forwards

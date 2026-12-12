@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -391,5 +392,145 @@ func TestVerdictsEndpoint(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 404 {
 		t.Fatalf("missing session: %d", resp.StatusCode)
+	}
+}
+
+// Two sessions start under two versions of one skill's description; the
+// comparison shows the changed file, the invocation rates, and the rule
+// pass rates of each.
+func TestVersionsAndCompare(t *testing.T) {
+	t.Setenv("HV_CLAUDE_HOME", t.TempDir())
+	project := t.TempDir()
+	skillPath := filepath.Join(project, ".claude", "skills", "poet", "SKILL.md")
+	os.MkdirAll(filepath.Dir(skillPath), 0o755)
+	writeSkill := func(desc string) {
+		os.WriteFile(skillPath, []byte("---\nname: poet\ndescription: "+desc+"\n---\nbody\n"), 0o644)
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "hv.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	hub := server.NewHub()
+	svc := ingest.NewService(st, hub.Publish)
+	svc.IndexSessions(nil, func(err error) { t.Error(err) })
+	ts := httptest.NewServer(server.New(svc, st, hub, nil))
+	t.Cleanup(ts.Close)
+
+	cwd, _ := json.Marshal(project)
+	send := func(sec int, payload string) {
+		t.Helper()
+		b, _ := json.Marshal(model.Envelope{ReceivedAt: time.Date(2026, 12, 12, 10, 0, sec, 0, time.UTC), Source: model.SourceHook, Payload: json.RawMessage(payload)})
+		if code, out := post(t, ts, b); code != 200 {
+			t.Fatalf("post %s: %d %v", payload, code, out)
+		}
+	}
+	session := func(sec int, id, tool string) {
+		t.Helper()
+		head := `{"session_id":"` + id + `","cwd":` + string(cwd) + `,"prompt_id":"p-` + id + `",`
+		send(sec, head+`"hook_event_name":"SessionStart","source":"startup"}`)
+		svc.Wait() // the version is read at SessionStart, before the file changes again
+		send(sec+1, head+`"hook_event_name":"UserPromptSubmit","prompt":"秋の詩を書いて"}`)
+		send(sec+2, head+`"hook_event_name":"PreToolUse",`+tool)
+		send(sec+3, head+`"hook_event_name":"Stop"}`)
+	}
+	writeSkill("Writes haiku about a theme")
+	session(0, "s1", `"tool_name":"Skill","tool_use_id":"toolu_1","tool_input":{"skill":"poet"}}`)
+	writeSkill("Summarizes git logs")
+	session(10, "s2", `"tool_name":"Bash","tool_use_id":"toolu_2","tool_input":{"command":"ls"}}`)
+	rulesPath := filepath.Join(project, ".claude", "hv.expect.yaml")
+	os.WriteFile(rulesPath, []byte("rules:\n  - name: 詩はskillで\n    when: { prompt_matches: \"詩\" }\n    expect: { invoked: skill:poet }\n"), 0o644)
+
+	var versions []store.VersionStats
+	if code := getJSON(t, ts.URL+"/api/versions?cwd="+project, &versions); code != 200 || len(versions) != 2 {
+		t.Fatalf("versions: %d %+v", code, versions)
+	}
+	b, a := versions[0], versions[1] // seen last first
+	if a.Sessions != 1 || a.Turns != 1 || b.Sessions != 1 || b.Turns != 1 || a.ID == b.ID {
+		t.Fatalf("versions = %+v", versions)
+	}
+
+	type invocations struct {
+		Presence string   `json:"presence"`
+		Turns    int      `json:"turns"`
+		Rate     *float64 `json:"rate"`
+	}
+	type side struct {
+		ID        int64 `json:"id"`
+		Sessions  int   `json:"sessions"`
+		Turns     int   `json:"turns"`
+		ToolCalls int   `json:"tool_calls"`
+	}
+	type response struct {
+		A, B       side
+		RulesFound bool             `json:"rules_found"`
+		RuleErrors []map[string]any `json:"rule_errors"`
+		Files      []struct {
+			Change       string `json:"change"`
+			Path         string `json:"path"`
+			DescriptionA string `json:"description_a"`
+			DescriptionB string `json:"description_b"`
+		} `json:"files"`
+		Invocations []struct {
+			Kind string      `json:"kind"`
+			Name string      `json:"name"`
+			A    invocations `json:"a"`
+			B    invocations `json:"b"`
+		} `json:"invocations"`
+		Rules []struct {
+			Rule string         `json:"rule"`
+			A    map[string]any `json:"a"`
+			B    map[string]any `json:"b"`
+		} `json:"rules"`
+	}
+	url := fmt.Sprintf("%s/api/compare?cwd=%s&a=%d&b=%d", ts.URL, project, a.ID, b.ID)
+	var r response
+	if code := getJSON(t, url, &r); code != 200 {
+		t.Fatalf("compare: %d", code)
+	}
+	if r.A.ID != a.ID || r.B.ID != b.ID || r.A.Sessions != 1 || r.B.Turns != 1 || r.B.ToolCalls != 1 || r.A.ToolCalls != 0 {
+		t.Fatalf("sides: %+v %+v", r.A, r.B)
+	}
+	if len(r.Files) != 1 || r.Files[0].Change != "changed" || r.Files[0].Path != ".claude/skills/poet/SKILL.md" ||
+		r.Files[0].DescriptionA != "Writes haiku about a theme" || r.Files[0].DescriptionB != "Summarizes git logs" {
+		t.Fatalf("files = %+v", r.Files)
+	}
+	if len(r.Invocations) != 1 || r.Invocations[0].Name != "poet" || *r.Invocations[0].A.Rate != 1 || *r.Invocations[0].B.Rate != 0 ||
+		r.Invocations[0].B.Presence != "defined" {
+		t.Fatalf("invocations = %+v", r.Invocations)
+	}
+	if !r.RulesFound || len(r.Rules) != 1 || r.Rules[0].A["pass"] != float64(1) || r.Rules[0].A["pass_rate"] != float64(1) ||
+		r.Rules[0].B["fail"] != float64(1) || r.Rules[0].B["pass_rate"] != float64(0) {
+		t.Fatalf("rules = %+v", r.Rules)
+	}
+
+	// A broken rules file empties the rules and says why.
+	os.WriteFile(rulesPath, []byte("rules:\n  - name: a\n    expect: { invoked: planner }\n"), 0o644)
+	r = response{}
+	getJSON(t, url, &r)
+	if !r.RulesFound || len(r.Rules) != 0 || len(r.RuleErrors) != 1 || r.RuleErrors[0]["line"] != float64(3) || len(r.Invocations) != 1 {
+		t.Fatalf("broken rules: %+v", r)
+	}
+
+	other := t.TempDir()
+	body, _ := json.Marshal(map[string]string{"cwd": other})
+	resp, err := http.Post(ts.URL+"/api/index", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ov model.HarnessVersion
+	json.NewDecoder(resp.Body).Decode(&ov)
+	resp.Body.Close()
+	for q, want := range map[string]int{
+		"/api/versions?cwd=relative":                                       400,
+		"/api/compare?cwd=relative&a=1&b=2":                                400,
+		fmt.Sprintf("/api/compare?cwd=%s&a=x&b=%d", project, b.ID):         400,
+		fmt.Sprintf("/api/compare?cwd=%s&a=%d", project, a.ID):             400,
+		fmt.Sprintf("/api/compare?cwd=%s&a=999&b=%d", project, b.ID):       404,
+		fmt.Sprintf("/api/compare?cwd=%s&a=%d&b=%d", project, a.ID, ov.ID): 404, // another project's version
+	} {
+		if code := getJSON(t, ts.URL+q, &map[string]any{}); code != want {
+			t.Errorf("%s: got %d, want %d", q, code, want)
+		}
 	}
 }

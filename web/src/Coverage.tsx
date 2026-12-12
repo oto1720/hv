@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Source } from './api'
 import { basename, formatTime } from './format'
+import { toHash } from './route'
 import type { Coverage, CoverageItem, Project, Scope, Unmatched } from './types'
 
 const PERIODS = [
@@ -207,6 +208,8 @@ export default function CoverageView({ source, cwd, onSelectProject }: {
                 ? `ハーネスを読めませんでした：${shown.inventory_error}`
                 : `ハーネス ${shown.hash.slice(0, 8)}（未記録・いまの定義を読みました）`}
             {shown.git_commit ? ` · commit ${shown.git_commit.slice(0, 7)}` : ''}
+            {' · '}
+            <a href={toHash({ view: 'versions', cwd: shown.cwd, a: null, b: null })}>バージョンを比べる</a>
           </p>
 
           <section className="cov-card cov-never">
