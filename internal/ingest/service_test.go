@@ -168,3 +168,99 @@ func TestStopImportsTranscript(t *testing.T) {
 		t.Fatal("Stop did not import the transcript")
 	}
 }
+
+func fakeInventory(hash string) model.Inventory {
+	return model.Inventory{Project: "/w", Hash: hash, GitCommit: "abc", Definitions: []model.Definition{
+		{Kind: model.DefSkill, Scope: model.ScopeProject, Name: "haiku-poet", Path: ".claude/skills/haiku-poet/SKILL.md", Hash: "h1"},
+	}}
+}
+
+func TestIndexIsIdempotent(t *testing.T) {
+	st := openStore(t)
+	harness := fakeInventory("v1")
+	svc := ingest.NewService(st, nil)
+	svc.IndexSessions(func(string) (model.Inventory, error) { return harness, nil }, func(err error) { t.Error(err) })
+	first, err := svc.Index("/w", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := svc.Index("/w", t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ID != first.ID || !again.CapturedAt.Equal(t0) || !again.LastSeenAt.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("re-index made a new version or lost its dates: %+v then %+v", first, again)
+	}
+	harness = fakeInventory("v2")
+	changed, err := svc.Index("/w", t0.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, ok, err := st.LatestHarnessVersion("/w")
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if changed.ID == first.ID || latest.ID != changed.ID || latest.Inventory.Hash != "v2" {
+		t.Fatalf("changed harness: %+v, latest %+v", changed, latest)
+	}
+	// Back to v1: the old row is reused and becomes the latest again.
+	harness = fakeInventory("v1")
+	if _, err := svc.Index("/w", t0.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if latest, _, _ := st.LatestHarnessVersion("/w"); latest.ID != first.ID {
+		t.Fatalf("latest after revert = %d, want %d", latest.ID, first.ID)
+	}
+}
+
+// A SessionStart links its session to the harness version of its cwd; the
+// link is published, survives a rebuild, and a re-sent SessionStart adds
+// nothing.
+func TestSessionStartLinksHarnessVersion(t *testing.T) {
+	st := openStore(t)
+	var deltas []model.Delta
+	svc := ingest.NewService(st, func(d model.Delta) { deltas = append(deltas, d) })
+	var scanned []string
+	svc.IndexSessions(func(cwd string) (model.Inventory, error) {
+		scanned = append(scanned, cwd)
+		return fakeInventory("v1"), nil
+	}, func(err error) { t.Error(err) })
+	start := model.Envelope{ReceivedAt: t0, Source: model.SourceHook,
+		Payload: json.RawMessage(`{"hook_event_name":"SessionStart","session_id":"s1","cwd":"/w","source":"startup"}`)}
+	if _, err := svc.Ingest(start); err != nil {
+		t.Fatal(err)
+	}
+	svc.Wait()
+	v, ok, err := st.LatestHarnessVersion("/w")
+	if err != nil || !ok {
+		t.Fatal("no version recorded", err)
+	}
+	linked := func() *int64 {
+		ss, _, _, err := st.GetSession("s1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ss.HarnessVersionID
+	}
+	if id := linked(); id == nil || *id != v.ID {
+		t.Fatalf("session harness_version_id = %v, want %d", id, v.ID)
+	}
+	last := deltas[len(deltas)-1]
+	if last.Session == nil || last.Session.HarnessVersionID == nil || *last.Session.HarnessVersionID != v.ID {
+		t.Fatalf("link not published: %+v", last)
+	}
+
+	if dup, err := svc.Ingest(start); err != nil || !dup {
+		t.Fatal("re-sent SessionStart was not a duplicate", err)
+	}
+	svc.Wait()
+	if len(scanned) != 1 {
+		t.Fatalf("scanned %d times", len(scanned))
+	}
+	if err := svc.Rebuild(); err != nil {
+		t.Fatal(err)
+	}
+	if id := linked(); id == nil || *id != v.ID {
+		t.Fatalf("rebuild lost the link: %v", id)
+	}
+}

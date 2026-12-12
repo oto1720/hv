@@ -1,9 +1,10 @@
 import { ReactFlowProvider } from '@xyflow/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Source } from './api'
+import CoverageView from './Coverage'
 import { buildGraph } from './layout'
 import type { Live } from './live'
-import { useRoute } from './route'
+import { type Route, useRoute } from './route'
 import SessionList from './SessionList'
 import SpanPanel from './SpanPanel'
 import Tree from './Tree'
@@ -131,8 +132,14 @@ function SessionView({ live, fresh, spanId, onSelectSpan, centerOn, onCentered }
   )
 }
 
-export default function App({ source }: { source: Source }) {
-  const { route, navigate, external } = useRoute()
+type SessionsRoute = Extract<Route, { view: 'sessions' }>
+
+function Sessions({ source, route, navigate, external }: {
+  source: Source
+  route: SessionsRoute
+  navigate: (r: Route, replace?: boolean) => void
+  external: number
+}) {
   const { sessions, error } = useSessions(source)
   const { state, fresh } = useLiveSession(source, route.sessionId)
   const [centerOn, setCenterOn] = useState(route.spanId)
@@ -144,11 +151,11 @@ export default function App({ source }: { source: Source }) {
 
   // Open the newest session when nothing is selected.
   useEffect(() => {
-    if (!route.sessionId && sessions?.length) navigate({ sessionId: sessions[0].id, spanId: null }, true)
+    if (!route.sessionId && sessions?.length) navigate({ view: 'sessions', sessionId: sessions[0].id, spanId: null }, true)
   }, [route.sessionId, sessions])
 
   const onSelectSpan = useCallback(
-    (spanId: string | null) => navigate({ sessionId: route.sessionId, spanId }),
+    (spanId: string | null) => navigate({ view: 'sessions', sessionId: route.sessionId, spanId }),
     [route.sessionId],
   )
 
@@ -197,9 +204,40 @@ export default function App({ source }: { source: Source }) {
         sessions={sessions}
         error={error}
         selectedId={route.sessionId}
-        onSelect={(id) => navigate({ sessionId: id, spanId: null })}
+        onSelect={(id) => navigate({ view: 'sessions', sessionId: id, spanId: null })}
       />
       <main>{main}</main>
+    </div>
+  )
+}
+
+export default function App({ source }: { source: Source }) {
+  const { route, navigate, external } = useRoute()
+  // Each view reopens where it was left.
+  const last = useRef<Record<Route['view'], Route>>({
+    sessions: { view: 'sessions', sessionId: null, spanId: null },
+    coverage: { view: 'coverage', cwd: null },
+  })
+  last.current[route.view] = route
+  const tab = (view: Route['view'], label: string) => (
+    <button className={route.view === view ? 'selected' : ''} onClick={() => route.view !== view && navigate(last.current[view])}>
+      {label}
+    </button>
+  )
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <span className="brand">hv</span>
+        <nav className="view-tabs">
+          {tab('sessions', 'セッション')}
+          {tab('coverage', 'カバレッジ')}
+        </nav>
+      </header>
+      {route.view === 'coverage' ? (
+        <CoverageView source={source} cwd={route.cwd} onSelectProject={(cwd, replace) => navigate({ view: 'coverage', cwd }, replace)} />
+      ) : (
+        <Sessions source={source} route={route} navigate={navigate} external={external} />
+      )}
     </div>
   )
 }

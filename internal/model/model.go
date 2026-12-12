@@ -14,6 +14,7 @@ type Source string
 const (
 	SourceHook       Source = "hook"
 	SourceTranscript Source = "transcript"
+	SourceHV         Source = "hv" // hv's own observations, e.g. the harness version a session started with
 )
 
 // Envelope is what `hv hook` sends to POST /api/events and writes to the
@@ -134,4 +135,73 @@ type Delta struct {
 	Turns     []Turn   `json:"turns"`
 	Spans     []Span   `json:"spans"`
 	Reset     bool     `json:"reset,omitempty"`
+}
+
+// DefKind is what a harness definition is.
+type DefKind string
+
+const (
+	DefAgent    DefKind = "agent"
+	DefSkill    DefKind = "skill"
+	DefCommand  DefKind = "command" // legacy .claude/commands/*.md, invoked like a slash skill
+	DefClaudeMD DefKind = "claude_md"
+	DefRule     DefKind = "rule"
+	DefHooks    DefKind = "hooks" // the hooks section of a settings file, or a plugin's hooks.json
+	DefPlugin   DefKind = "plugin"
+)
+
+// Scope is where a definition lives.
+type Scope string
+
+const (
+	ScopeProject Scope = "project" // <project>/.claude, <project>/CLAUDE.md
+	ScopeUser    Scope = "user"    // ~/.claude (HV_CLAUDE_HOME)
+	ScopePlugin  Scope = "plugin"  // an enabled plugin's install directory
+)
+
+// Definition is one piece of the harness. Name is what a span carries when
+// it is invoked: plugin components are "<plugin>:<name>". Path is relative to
+// the scope root (the project, the Claude home, or the plugin's install
+// directory). Hash is the sha256 of the file; for settings files, of the
+// canonical JSON of their hooks section only; for plugins, of name@version.
+type Definition struct {
+	Kind           DefKind `json:"kind"`
+	Scope          Scope   `json:"scope"`
+	Name           string  `json:"name"`
+	Plugin         string  `json:"plugin,omitempty"`
+	Version        string  `json:"version,omitempty"` // plugins
+	Path           string  `json:"path"`
+	Description    string  `json:"description,omitempty"`
+	ModelInvocable bool    `json:"model_invocable"`
+	UserInvocable  bool    `json:"user_invocable"`
+	Hash           string  `json:"hash"`
+}
+
+// Invocable reports whether spans can name the definition.
+func (d Definition) Invocable() bool {
+	return d.Kind == DefAgent || d.Kind == DefSkill || d.Kind == DefCommand
+}
+
+// Inventory is the harness one project runs with. Hash identifies its
+// contents (see inventory.Scan); UserRoot shows the home directory as ~.
+type Inventory struct {
+	Project     string       `json:"project"`
+	UserRoot    string       `json:"user_root"`
+	Hash        string       `json:"hash"`
+	GitCommit   string       `json:"git_commit"`
+	Definitions []Definition `json:"definitions"`
+}
+
+// HarnessVersion is a recorded inventory. One row per (cwd, hash): commits
+// that leave the harness unchanged do not make a new version. GitCommit is
+// the commit when the version was first captured; LastSeenAt moves each time
+// it is captured again, so the latest version of a cwd is the one seen last.
+type HarnessVersion struct {
+	ID         int64     `json:"id"`
+	CWD        string    `json:"cwd"`
+	Hash       string    `json:"hash"`
+	GitCommit  string    `json:"git_commit"`
+	CapturedAt time.Time `json:"captured_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	Inventory  Inventory `json:"inventory"`
 }

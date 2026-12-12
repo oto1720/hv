@@ -1,20 +1,24 @@
 import { useEffect, useState } from 'react'
 
 // #/s/<session>[/span/<spanId>] — later phases deep-link to spans with this.
-export interface Route {
-  sessionId: string | null
-  spanId: string | null
-}
+// #/coverage[/<cwd>] — the coverage view of one project.
+export type Route =
+  | { view: 'sessions'; sessionId: string | null; spanId: string | null }
+  | { view: 'coverage'; cwd: string | null }
 
 export function parseHash(hash: string): Route {
+  const c = /^#\/coverage(?:\/(.+))?$/.exec(hash)
+  if (c) return { view: 'coverage', cwd: c[1] ? decodeURIComponent(c[1]) : null }
   const m = /^#\/s\/([^/]+)(?:\/span\/([^/]+))?/.exec(hash)
   return {
+    view: 'sessions',
     sessionId: m ? decodeURIComponent(m[1]) : null,
     spanId: m?.[2] ? decodeURIComponent(m[2]) : null,
   }
 }
 
 export function toHash(r: Route): string {
+  if (r.view === 'coverage') return r.cwd ? `#/coverage/${encodeURIComponent(r.cwd)}` : '#/coverage'
   if (!r.sessionId) return '#/'
   const s = `#/s/${encodeURIComponent(r.sessionId)}`
   return r.spanId ? `${s}/span/${encodeURIComponent(r.spanId)}` : s

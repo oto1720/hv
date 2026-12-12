@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/oto1720/hv/internal/coverage"
 	"github.com/oto1720/hv/internal/ingest"
 	"github.com/oto1720/hv/internal/model"
 	"github.com/oto1720/hv/internal/store"
@@ -44,6 +45,9 @@ func New(svc *ingest.Service, st *store.Store, hub *Hub, dist fs.FS) *echo.Echo 
 	e.GET("/api/sessions", s.listSessions)
 	e.GET("/api/sessions/:id", s.getSession)
 	e.GET("/api/stream", s.stream)
+	e.GET("/api/projects", s.listProjects)
+	e.GET("/api/coverage", s.getCoverage)
+	e.POST("/api/index", s.postIndex)
 	e.Any("/api/*", func(c echo.Context) error { return echo.ErrNotFound })
 	e.GET("/*", s.static)
 	return e
@@ -110,6 +114,93 @@ func (s *Server) getSession(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{"session": ss, "turns": turns, "spans": spans})
 }
 
+func (s *Server) listProjects(c echo.Context) error {
+	list, err := s.st.Projects()
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, list)
+}
+
+// coverageResponse is GET /api/coverage: the report plus what it was
+// computed from. Version is nil when no version of cwd was recorded and the
+// inventory was scanned for this request (ScannedNow), or could not be
+// (InventoryError: every invocation is then unmatched).
+type coverageResponse struct {
+	CWD            string            `json:"cwd"`
+	Since          *time.Time        `json:"since"`
+	Sessions       int               `json:"sessions"`
+	Version        *store.VersionRef `json:"version"`
+	ScannedNow     bool              `json:"scanned_now"`
+	InventoryError string            `json:"inventory_error,omitempty"`
+	Hash           string            `json:"hash"`
+	GitCommit      string            `json:"git_commit"`
+	coverage.Report
+}
+
+func (s *Server) getCoverage(c echo.Context) error {
+	cwd := c.QueryParam("cwd")
+	if !filepath.IsAbs(cwd) {
+		return echo.NewHTTPError(http.StatusBadRequest, "cwd must be an absolute path")
+	}
+	resp := coverageResponse{CWD: cwd}
+	var since time.Time
+	if q := c.QueryParam("since"); q != "" {
+		t, err := time.Parse(time.RFC3339, q)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, "since must be RFC 3339: "+err.Error())
+		}
+		since, resp.Since = t, &t
+	}
+	v, ok, err := s.st.LatestHarnessVersion(cwd)
+	if err != nil {
+		return err
+	}
+	inv := v.Inventory
+	if ok {
+		ref := store.Ref(v)
+		resp.Version = &ref
+	} else if inv, err = s.svc.Scan(cwd); err != nil {
+		resp.InventoryError = err.Error()
+	} else {
+		resp.ScannedNow = true
+	}
+	resp.Hash, resp.GitCommit = inv.Hash, inv.GitCommit
+	spans, err := s.st.InvocationSpans(cwd, since)
+	if err != nil {
+		return err
+	}
+	listings, err := s.st.RawPayloads(cwd, ingest.EvTranscriptAttachment)
+	if err != nil {
+		return err
+	}
+	if resp.Sessions, err = s.st.CountSessions(cwd, since); err != nil {
+		return err
+	}
+	past, err := s.st.HarnessInventories(cwd)
+	if err != nil {
+		return err
+	}
+	resp.Report = coverage.Compute(inv, spans, listings, past)
+	return c.JSON(http.StatusOK, resp)
+}
+
+// postIndex records the harness version of a project (hv index forwards
+// here when the server is running).
+func (s *Server) postIndex(c echo.Context) error {
+	var req struct {
+		CWD string `json:"cwd"`
+	}
+	if err := json.NewDecoder(c.Request().Body).Decode(&req); err != nil || !filepath.IsAbs(req.CWD) {
+		return echo.NewHTTPError(http.StatusBadRequest, "body must be {\"cwd\": <absolute path>}")
+	}
+	v, err := s.svc.Index(req.CWD, time.Now())
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+	return c.JSON(http.StatusOK, v)
+}
+
 func (s *Server) stream(c echo.Context) error {
 	cl := s.hub.subscribe(c.QueryParam("session")) // before headers: a client that saw 200 gets every later delta
 	defer s.hub.unsubscribe(cl)
@@ -157,5 +248,8 @@ func (s *Server) static(c echo.Context) error {
 			return nil
 		}
 	}
+	// index.html names the hashed bundle, so a cached copy keeps loading the
+	// previous build after hv is upgraded. Assets are content-hashed and may cache.
+	c.Response().Header().Set("Cache-Control", "no-cache")
 	return c.HTMLBlob(http.StatusOK, index)
 }

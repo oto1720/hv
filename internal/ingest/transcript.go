@@ -217,29 +217,74 @@ func readTranscript(f TranscriptFile, pos store.TranscriptFile, redact bool) ([]
 // that hv does not import it (other record types, torn lines).
 func recordRow(line []byte, redact bool) (store.Raw, bool) {
 	var head struct {
-		Type      string `json:"type"`
-		UUID      string `json:"uuid"`
-		Timestamp string `json:"timestamp"`
-		SessionID string `json:"sessionId"`
+		Type       string `json:"type"`
+		UUID       string `json:"uuid"`
+		Timestamp  string `json:"timestamp"`
+		SessionID  string `json:"sessionId"`
+		Attachment struct {
+			Type string `json:"type"`
+		} `json:"attachment"`
 	}
 	line = bytes.TrimSpace(line)
-	if json.Unmarshal(line, &head) != nil || transcriptKinds[head.Type] == "" || head.UUID == "" || head.SessionID == "" {
+	if json.Unmarshal(line, &head) != nil || head.UUID == "" || head.SessionID == "" {
+		return store.Raw{}, false
+	}
+	name, trim := transcriptKinds[head.Type], trimRecord
+	if head.Type == "attachment" && listingAttachments[head.Attachment.Type] {
+		name, trim = EvTranscriptAttachment, trimListing
+	}
+	if name == "" {
 		return store.Raw{}, false
 	}
 	at, err := time.Parse(time.RFC3339Nano, head.Timestamp)
 	if err != nil {
 		return store.Raw{}, false
 	}
-	payload, err := trimRecord(line, redact)
+	payload, err := trim(line, redact)
 	if err != nil {
 		return store.Raw{}, false
 	}
 	return store.Raw{
 		Key:       "transcript:" + head.UUID,
 		Env:       model.Envelope{ReceivedAt: at.UTC(), Source: model.SourceTranscript, Payload: payload},
-		EventName: transcriptKinds[head.Type],
+		EventName: name,
 		SessionID: head.SessionID,
 	}, true
+}
+
+// listingAttachments are the attachments that say what Claude could see:
+// skill_listing ({names}) and agent_listing_delta ({addedTypes, removedTypes,
+// builtInTypes}). Coverage reads them to tell built-ins from undefined names.
+var listingAttachments = map[string]bool{"skill_listing": true, "agent_listing_delta": true}
+
+// listingKeys are the attachment fields kept, redact or not: names only.
+// Descriptions (content, addedLines) and the rendered reminder are dropped;
+// the transcript on disk keeps them.
+var listingKeys = []string{"type", "names", "isInitial", "addedTypes", "removedTypes", "builtInTypes", "builtInPluginTypes"}
+
+func trimListing(line []byte, _ bool) ([]byte, error) {
+	var rec map[string]json.RawMessage
+	if err := json.Unmarshal(line, &rec); err != nil {
+		return nil, err
+	}
+	var att map[string]json.RawMessage
+	if err := json.Unmarshal(rec["attachment"], &att); err != nil {
+		return nil, err
+	}
+	out := map[string]any{}
+	for _, k := range redactKeys {
+		if v, ok := rec[k]; ok {
+			out[k] = v
+		}
+	}
+	kept := map[string]json.RawMessage{}
+	for _, k := range listingKeys {
+		if v, ok := att[k]; ok {
+			kept[k] = v
+		}
+	}
+	out["attachment"] = kept
+	return marshalNoEscape(out)
 }
 
 // metaRow wraps a meta.json as {agentId, sessionId, meta}. meta.json has no

@@ -194,9 +194,36 @@ stdout が Claude のコンテキストに入るのは SessionStart / UserPrompt
 
 ## 6. 不明なこと
 
-- **プラグイン由来の skill**：トランスクリプトの `<command-name>` では `/pstack:poteto-mode` の形でした（フェーズ2で過去のトランスクリプトから確認）。hook の `command_name` と `tool_input.skill` での形は**未確認**です。
+- **プラグイン由来の skill**：トランスクリプトの `<command-name>` では `/pstack:poteto-mode` の形でした（フェーズ2で過去のトランスクリプトから確認）。トランスクリプトの Skill の `input.skill` も `anthropic-skills:pptx` や `pm-marketing-growth:product-name` の形でした（フェーズ3）。hook の `command_name` と `tool_input.skill` での形は**未確認**です。カバレッジは `<plugin>:<name>` と `<name>` のどちらでも突き合わせます（docs/api.md）。
 - **同期実行のサブエージェントを並列に起動した場合**：`SubagentStart` の順番が Agent の `PreToolUse` の順番どおりかは**不明**です（今回の並列はバックグラウンドで動いた）。
 - **PostToolUseFailure、StopFailure、Interrupt、PreCompact / PostCompact、PermissionDenied** の実際のペイロードは**未観測**です（公式の仕様のみ）。
 - **エージェントチーム**（TaskCreated / TeammateIdle）は、今回の対象外として**未観測**です。
 - **サブエージェントの中で読み込んだ skill の影響範囲**：サブエージェントのトランスクリプトに `attributionSkill` が付かないため、skill のあとのツール呼び出しを skill に結びつける方法は**不明**です。
 - **`/skill-name` を、ほかのテキストの途中に書いた場合**：公式によると、Claude に呼んでよいと伝えるだけで直接は実行されません。そのときに Skill ツールが呼ばれるかは**未確認**です。
+
+## 7. ハーネスの定義（フェーズ3で確認）
+
+このマシンの `~/.claude` と `~/hv-lab` で確かめた形です。`internal/inventory` はこれだけを読みます。
+
+| 場所 | 中身 | 名前 |
+| --- | --- | --- |
+| `<project>/.claude/agents/**/*.md`, `~/.claude/agents/**/*.md` | agent。frontmatter の `name`, `description` | frontmatter の `name`。無いファイルは agent ではない |
+| `.claude/skills/<dir>/SKILL.md` | skill。frontmatter の `name`, `description`, `disable-model-invocation`（既定 false）, `user-invocable`（既定 true） | `name`、無ければ `<dir>` |
+| `.claude/commands/*.md` | 旧形式のコマンド | ファイル名 |
+| `CLAUDE.md`, `.claude/CLAUDE.md`, `~/.claude/CLAUDE.md`, `.claude/rules/**/*.md`, `~/.claude/rules/**/*.md` | 指示 | — |
+| `.claude/settings.json`, `.claude/settings.local.json`（ユーザー側も同じ） | `hooks` だけを使う | — |
+| `~/.claude/skills/synced/<bucket>/<name>/SKILL.md` | claude.ai から同期された skill | `anthropic-skills:<name>` |
+| `~/.claude/plugins/installed_plugins.json` | `{"version", "plugins": {"<name>@<marketplace>": [{"installPath", "version", "scope", "projectPath"}]}}` | — |
+| `enabledPlugins`（settings.json のユーザー → プロジェクト、後のものが勝つ） | 有効なプラグイン | — |
+| `<installPath>/.claude-plugin/plugin.json` | `name`, `version`, `description`（無いプラグインもある。`swift-lsp` など） | プラグイン名。無ければキーの `@` の前 |
+| `<installPath>/skills/<dir>/SKILL.md`, `agents/*.md`, `commands/*.md`, `hooks/hooks.json`（`{"hooks": {...}}`） | プラグインの中身 | `<plugin>:<name>`（例 `pstack:poteto-mode`, `stripe:Company Researcher`）。agents のサブフォルダは名前に入る（`<plugin>:<sub>:<name>`。このマシンには例がなく未確認） |
+
+`~/.claude` にはほかに `projects/`, `cache/`, `plugins/cache/` などがありますが、定義ではないので読みません。`installPath` が無いプラグインは飛ばします。
+
+**トランスクリプトの一覧の添付**（`type: "attachment"`）。Claude に見えていたものが分かります。`hv import` は、この2種類だけを名前の部分に削って `transcript.attachment` として保存します（説明文 `content` / `addedLines` と `rendered` は捨てる。ディスクのトランスクリプトには残る）。
+
+- `skill_listing`：`names`（skill と command の名前の配列）, `skillCount`, `isInitial`, `content`（`- <name>: <description>` の行）, `digests`。`isInitial: false` のものは途中で増えた分。`disable-model-invocation: true` の skill は載りません（`~/hv-lab` の `count-files`、pstack の slash 専用 skill）。Claude Code 組み込みの skill（`update-config`, `simplify`, `init`, `claude-in-chrome` など）は `:` なしで載ります。
+- `agent_listing_delta`：`addedTypes`, `removedTypes`, `isInitial`, `addedLines`, 2.1.3xx からは `builtInTypes`（`claude`, `Explore`, `general-purpose`, `Plan`, `statusline-setup`, `web-fetch`, `claude-code-guide`）と `builtInPluginTypes`。2.1.163 には `builtInTypes` がありませんでした。
+- サブエージェントのトランスクリプトにも付きます（`isSidechain: true`, `agentId` あり）。
+
+2026-12-12 の `~/hv-lab` のセッションでは、`skill_listing.names` と hv のインベントリの差は「組み込み skill（一覧にだけある）」と「slash 専用 skill（インベントリにだけある）」だけでした。agent も、一覧から `builtInTypes` を除くとインベントリと一致しました。

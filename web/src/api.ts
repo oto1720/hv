@@ -1,4 +1,4 @@
-import type { Delta, SessionDetail, SessionSummary } from './types'
+import type { Coverage, Delta, Project, SessionDetail, SessionSummary } from './types'
 
 export class NotFoundError extends Error {}
 
@@ -13,6 +13,9 @@ export interface Source {
   getSession(id: string): Promise<SessionDetail>
   // sessionId null = every session. Returns an unsubscribe function.
   subscribe(sessionId: string | null, h: StreamHandlers): () => void
+  listProjects(): Promise<Project[]>
+  // since: RFC 3339, null = every session.
+  getCoverage(cwd: string, since: string | null): Promise<Coverage>
 }
 
 async function getJSON<T>(url: string): Promise<T> {
@@ -39,5 +42,11 @@ export const httpSource: Source = {
     es.onopen = h.onOpen
     es.addEventListener('delta', (e) => h.onDelta(JSON.parse((e as MessageEvent<string>).data) as Delta))
     return () => es.close()
+  },
+  listProjects: () => getJSON<Project[] | null>('/api/projects').then((x) => x ?? []),
+  getCoverage(cwd, since) {
+    const q = new URLSearchParams({ cwd })
+    if (since) q.set('since', since)
+    return getJSON<Coverage>(`/api/coverage?${q}`)
   },
 }

@@ -11,7 +11,6 @@ interface Props {
 export default function SessionList({ sessions, error, selectedId, onSelect }: Props) {
   return (
     <nav className="session-list">
-      <h1>hv</h1>
       {error ? <p className="notice error">hv サーバーに接続できません。`hv serve` が動いているか確認してください。</p> : null}
       {sessions?.length === 0 ? <p className="notice">セッションはまだありません。</p> : null}
       {sessions?.map((s) => (

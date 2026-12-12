@@ -96,6 +96,26 @@ var migrations = []string{
 		offset   INTEGER NOT NULL
 	);
 	CREATE INDEX raw_events_session_source ON raw_events(session_id, source);`,
+	// Harness versions are keyed by (cwd, hash): the same content in two
+	// projects is two versions (each has its own sessions), and a commit that
+	// leaves the harness unchanged is not a new version. Nothing wrote the
+	// phase-0 table, so it is replaced. Transcript positions are forgotten so
+	// the next import re-reads every file and picks up the listing
+	// attachments now imported (records already stored dedup by uuid).
+	`DROP TABLE harness_versions;
+	CREATE TABLE harness_versions (
+		id             INTEGER PRIMARY KEY AUTOINCREMENT,
+		cwd            TEXT NOT NULL,
+		hash           TEXT NOT NULL,
+		git_commit     TEXT NOT NULL,
+		captured_at    TEXT NOT NULL,
+		last_seen_at   TEXT NOT NULL,
+		inventory_json TEXT NOT NULL,
+		UNIQUE (cwd, hash)
+	);
+	CREATE INDEX raw_events_event_name ON raw_events(event_name, session_id);
+	CREATE INDEX sessions_cwd ON sessions(cwd);
+	DELETE FROM transcript_files;`,
 }
 
 type Store struct{ db *sql.DB }

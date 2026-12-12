@@ -1,0 +1,28 @@
+{
+  "cwd": "/Users/user/hv-lab",
+  "since": null,
+  "sessions": 10,
+  "version": { "id": 1, "hash": "32cd6b9cb57c01b19e4afb038efb1bc22c0f47703a964a2eb6be23a59229d825", "git_commit": "", "captured_at": "2026-12-12T01:00:00Z", "last_seen_at": "2026-12-12T01:30:00Z" },
+  "scanned_now": false,
+  "hash": "32cd6b9cb57c01b19e4afb038efb1bc22c0f47703a964a2eb6be23a59229d825",
+  "git_commit": "",
+  "items": [
+    { "kind": "agent", "scope": "project", "name": "lister", "path": ".claude/agents/lister.md", "description": "Lists the files in the current directory and reports them.", "model_invocable": true, "user_invocable": true, "hash": "", "counts": { "total": 4, "slash": 0, "model": 0 }, "last_invoked_at": "2026-12-12T01:31:00Z" },
+    { "kind": "skill", "scope": "project", "name": "count-files", "path": ".claude/skills/count-files/SKILL.md", "description": "Counts files in the current directory.", "model_invocable": false, "user_invocable": true, "hash": "", "counts": { "total": 2, "slash": 2, "model": 0 }, "last_invoked_at": "2026-12-12T01:29:00Z" },
+    { "kind": "skill", "scope": "project", "name": "git-peek", "path": ".claude/skills/git-peek/SKILL.md", "description": "Use when the user asks about the git state of this repo.", "model_invocable": true, "user_invocable": true, "hash": "", "counts": { "total": 2, "slash": 1, "model": 1 }, "last_invoked_at": "2026-12-12T01:20:00Z" },
+    { "kind": "skill", "scope": "project", "name": "haiku-poet", "path": ".claude/skills/haiku-poet/SKILL.md", "description": "Use this skill whenever the user asks for a haiku.", "model_invocable": true, "user_invocable": true, "hash": "", "counts": { "total": 4, "slash": 1, "model": 3 }, "last_invoked_at": "2026-12-12T01:30:00Z" },
+    { "kind": "skill", "scope": "user", "name": "release-notes", "path": "skills/release-notes/SKILL.md", "description": "Writes release notes from the git log.", "model_invocable": true, "user_invocable": true, "hash": "", "counts": { "total": 0, "slash": 0, "model": 0 }, "last_invoked_at": null },
+    { "kind": "skill", "scope": "plugin", "name": "kit:plan", "plugin": "kit", "path": "skills/plan/SKILL.md", "description": "Plans a change.", "model_invocable": false, "user_invocable": true, "hash": "", "counts": { "total": 0, "slash": 0, "model": 0 }, "last_invoked_at": null }
+  ],
+  "never_invoked": [
+    { "kind": "skill", "scope": "user", "name": "release-notes", "path": "skills/release-notes/SKILL.md", "description": "Writes release notes from the git log.", "model_invocable": true, "user_invocable": true, "hash": "", "counts": { "total": 0, "slash": 0, "model": 0 }, "last_invoked_at": null },
+    { "kind": "skill", "scope": "plugin", "name": "kit:plan", "plugin": "kit", "path": "skills/plan/SKILL.md", "description": "Plans a change.", "model_invocable": false, "user_invocable": true, "hash": "", "counts": { "total": 0, "slash": 0, "model": 0 }, "last_invoked_at": null }
+  ],
+  "undefined_invoked": [
+    { "kind": "skill", "name": "old-poet", "count": 1, "sessions": 1, "last_invoked_at": "2026-12-10T09:00:00Z" }
+  ],
+  "builtin_invoked": [
+    { "kind": "agent", "name": "general-purpose", "count": 2, "sessions": 2, "last_invoked_at": "2026-12-12T01:25:00Z" },
+    { "kind": "agent", "name": "Explore", "count": 1, "sessions": 1, "last_invoked_at": "2026-12-12T01:26:00Z" }
+  ]
+}

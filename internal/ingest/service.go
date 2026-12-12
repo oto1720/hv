@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oto1720/hv/internal/inventory"
 	"github.com/oto1720/hv/internal/model"
 	"github.com/oto1720/hv/internal/store"
 )
@@ -25,7 +26,14 @@ type Service struct {
 	publish func(model.Delta)
 	follow  *follower // nil: hook events do not trigger transcript imports
 	redact  bool      // strip transcript bodies on every import
+
+	scan     Scanner     // nil: inventory.Scan with default options
+	indexErr func(error) // non-nil: SessionStart records and links the harness version
+	bg       sync.WaitGroup
 }
+
+// Scanner reads the harness inventory of a project directory.
+type Scanner func(cwd string) (model.Inventory, error)
 
 // RedactTranscripts makes every transcript import strip bodies, whatever
 // its caller asks (hv serve --redact).
@@ -59,15 +67,101 @@ func (s *Service) Ingest(env model.Envelope) (duplicate bool, err error) {
 		return false, err
 	}
 	s.publish(d)
-	if s.follow != nil && followEvents[ev.Name] {
-		var p struct {
-			TranscriptPath string `json:"transcript_path"`
-		}
-		if json.Unmarshal(ev.Raw, &p) == nil && filepath.IsAbs(p.TranscriptPath) && strings.HasSuffix(p.TranscriptPath, ".jsonl") {
-			s.follow.hint(p.TranscriptPath)
-		}
+	follow := s.follow != nil && followEvents[ev.Name]
+	index := s.indexErr != nil && ev.Name == "SessionStart"
+	if !follow && !index {
+		return false, nil // most events: skip re-parsing a possibly large payload
+	}
+	var p struct {
+		TranscriptPath string `json:"transcript_path"`
+		CWD            string `json:"cwd"`
+	}
+	_ = json.Unmarshal(ev.Raw, &p)
+	if follow && filepath.IsAbs(p.TranscriptPath) && strings.HasSuffix(p.TranscriptPath, ".jsonl") {
+		s.follow.hint(p.TranscriptPath)
+	}
+	if index && filepath.IsAbs(p.CWD) {
+		s.bg.Add(1)
+		go s.linkHarness(ev.SessionID, p.CWD, ev.ReceivedAt)
 	}
 	return false, nil
+}
+
+// IndexSessions makes each new SessionStart record its cwd's harness version
+// and link the session to it. The scan reads files and runs git, so it runs
+// in the background, off the lock: the hook never waits for it. scan nil
+// uses inventory.Scan. Call it before serving.
+func (s *Service) IndexSessions(scan Scanner, onErr func(error)) {
+	s.scan, s.indexErr = scan, onErr
+}
+
+// Wait blocks until background harness scans have finished.
+func (s *Service) Wait() { s.bg.Wait() }
+
+// Scan reads cwd's inventory with the configured scanner.
+func (s *Service) Scan(cwd string) (model.Inventory, error) {
+	if s.scan != nil {
+		return s.scan(cwd)
+	}
+	return inventory.Scan(inventory.Options{Project: cwd})
+}
+
+// Index scans cwd and records its harness version as seen at at.
+func (s *Service) Index(cwd string, at time.Time) (model.HarnessVersion, error) {
+	inv, err := s.Scan(cwd)
+	if err != nil {
+		return model.HarnessVersion{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.st.UpsertHarnessVersion(cwd, inv, at)
+}
+
+// linkHarness records the harness version cwd has now as the one session
+// started with at, as an hv raw event the projection folds. A session
+// start indexed twice dedups on (session, at).
+func (s *Service) linkHarness(sessionID, cwd string, at time.Time) {
+	defer s.bg.Done()
+	inv, err := s.Scan(cwd)
+	if err != nil {
+		s.indexErr(fmt.Errorf("index %s: %w", cwd, err))
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.link(sessionID, cwd, inv, at); err != nil {
+		s.indexErr(fmt.Errorf("link %s to its harness: %w", sessionID, err))
+	}
+}
+
+func (s *Service) link(sessionID, cwd string, inv model.Inventory, at time.Time) error {
+	v, err := s.st.UpsertHarnessVersion(cwd, inv, at)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(map[string]any{
+		"event": EvHarnessVersion, "session_id": sessionID, "harness_version_id": v.ID, "hash": v.Hash, "cwd": cwd,
+	})
+	if err != nil {
+		return err
+	}
+	env := model.Envelope{ReceivedAt: at, Source: model.SourceHV, Payload: payload}
+	id, dup, err := s.st.InsertRaw(store.Raw{
+		Key: "harness:" + sessionID + ":" + at.UTC().Format(time.RFC3339Nano), Env: env, EventName: EvHarnessVersion, SessionID: sessionID,
+	})
+	if err != nil || dup {
+		return err
+	}
+	ev, err := ParseEvent(id, env)
+	if err != nil {
+		return err
+	}
+	d := s.proj.Apply(ev)
+	if err := s.st.ApplyDelta(d); err != nil {
+		return err
+	}
+	s.publish(d)
+	return nil
 }
 
 // followEvents are the hook events after which the session's transcript has

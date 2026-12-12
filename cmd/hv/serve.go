@@ -47,6 +47,7 @@ func serve(args []string) error {
 	}
 	logErr := func(err error) { fmt.Fprintln(os.Stderr, "hv serve:", err) }
 	svc.Follow(transcriptDebounce, logErr)
+	svc.IndexSessions(nil, logErr)
 	n, err := svc.ImportSpool(filepath.Join(home, "spool"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "hv serve: spool:", err) // files left in place are retried next start

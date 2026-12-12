@@ -64,3 +64,59 @@ export interface Delta {
 }
 
 export const mainSpanId = (sessionId: string) => `main:${sessionId}`
+
+// GET /api/projects and GET /api/coverage (docs/api.md).
+
+export interface VersionRef {
+  id: number
+  hash: string
+  git_commit: string
+  captured_at: string
+  last_seen_at: string
+}
+
+export interface Project {
+  cwd: string
+  sessions: number
+  last_session_at: string | null
+  version: VersionRef | null
+}
+
+export type DefKind = 'agent' | 'skill' | 'command'
+export type Scope = 'project' | 'user' | 'plugin'
+
+export interface CoverageItem {
+  kind: DefKind
+  scope: Scope
+  name: string
+  plugin?: string
+  path: string
+  description?: string
+  model_invocable: boolean
+  user_invocable: boolean
+  counts: { total: number; slash: number; model: number }
+  last_invoked_at: string | null
+}
+
+export interface Unmatched {
+  kind: 'agent' | 'skill'
+  name: string
+  count: number
+  sessions: number
+  last_invoked_at: string
+}
+
+export interface Coverage {
+  cwd: string
+  since: string | null
+  sessions: number
+  version: VersionRef | null
+  scanned_now: boolean
+  inventory_error?: string
+  hash: string
+  git_commit: string
+  items: CoverageItem[]
+  never_invoked: CoverageItem[]
+  undefined_invoked: Unmatched[]
+  builtin_invoked: Unmatched[]
+}

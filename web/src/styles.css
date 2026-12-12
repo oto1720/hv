@@ -25,7 +25,14 @@ body { margin: 0; }
 button { font: inherit; color: inherit; cursor: pointer; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #eef0f3; padding: 1px 5px; border-radius: 4px; }
 
-.app { display: grid; grid-template-columns: 260px 1fr; height: 100vh; }
+.shell { display: flex; flex-direction: column; height: 100vh; }
+.topbar { flex: none; display: flex; align-items: center; gap: 16px; height: 44px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.brand { font-weight: 700; font-size: 16px; letter-spacing: 0.04em; }
+.view-tabs { display: flex; gap: 4px; }
+.view-tabs button { border: 1px solid transparent; background: none; border-radius: 6px; padding: 4px 12px; }
+.view-tabs button:hover { background: #f1f3f5; }
+.view-tabs button.selected { background: var(--text); color: #fff; }
+.app { display: grid; grid-template-columns: 260px 1fr; flex: 1; min-height: 0; }
 main { min-width: 0; display: flex; flex-direction: column; }
 
 /* Session list */
@@ -99,6 +106,44 @@ main { min-width: 0; display: flex; flex-direction: column; }
 .panel-title { font-weight: 700; font-size: 14px; word-break: break-all; }
 .panel-sub { color: var(--muted); font-size: 12px; }
 .span-panel pre { margin: 0; padding: 12px; overflow: auto; flex: 1; font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
+
+/* Coverage view */
+.coverage { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.cov-controls { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.cov-controls select { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 8px; font: inherit; max-width: 520px; }
+.cov-periods { display: flex; gap: 4px; }
+.cov-periods button { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 3px 12px; }
+.cov-periods button.selected { background: var(--text); color: #fff; border-color: var(--text); }
+.cov-scopes { display: flex; gap: 12px; }
+.cov-scopes label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.cov-body { padding: 16px; display: flex; flex-direction: column; gap: 16px; max-width: 1100px; width: 100%; }
+.cov-summary { margin: 0; color: var(--muted); }
+.cov-card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+.cov-card h2 { font-size: 14px; margin: 0 0 8px; display: flex; align-items: baseline; gap: 6px; }
+.cov-never { border-color: #e7b8b8; border-left: 4px solid var(--error); }
+.cov-never h2 { font-size: 16px; }
+.cov-count { font-variant-numeric: tabular-nums; }
+.cov-never .cov-count { color: var(--error); font-size: 20px; }
+.cov-of { color: var(--muted); font-weight: 400; font-size: 12px; }
+.cov-note { color: var(--muted); font-size: 12px; margin: -4px 0 8px; }
+.cov-empty { color: var(--muted); margin: 0; }
+.cov-list { list-style: none; margin: 0; padding: 0; }
+.cov-list li { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px solid #eef0f3; min-width: 0; }
+.cov-list li:first-child { border-top: none; }
+.cov-name { font-weight: 600; white-space: nowrap; }
+.cov-desc { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cov-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.cov-table { width: 100%; border-collapse: collapse; }
+.cov-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); padding: 4px 8px; }
+.cov-table td { padding: 5px 8px; border-bottom: 1px solid #eef0f3; }
+.cov-table .num { text-align: right; font-variant-numeric: tabular-nums; width: 56px; }
+.cov-table .total { font-weight: 700; }
+.cov-table tr.cov-zero td { color: var(--muted); }
+.badge-kind { background: #eef0f3; color: var(--muted); }
+.badge-agent { background: #e8effb; color: var(--running); }
+.badge-scope { background: #f4f5f7; color: var(--muted); }
+.badge-slash-only { background: var(--slash-bg); color: var(--slash); border: 1px solid var(--slash); }
+.badge-model-only { background: var(--model-bg); color: var(--model); border: 1px solid var(--model); }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 50% { opacity: 0.35; } }

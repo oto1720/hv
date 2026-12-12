@@ -19,13 +19,21 @@ var ErrInvalid = errors.New("invalid event")
 // Transcript event names. A transcript record has no hook_event_name; its
 // kind comes from the record's type (docs/payloads.md §4).
 const (
-	EvTranscriptUser      = "transcript.user"
-	EvTranscriptAssistant = "transcript.assistant"
-	EvSubagentMeta        = "transcript.subagent_meta" // subagents/agent-<id>.meta.json, wrapped
+	EvTranscriptUser       = "transcript.user"
+	EvTranscriptAssistant  = "transcript.assistant"
+	EvSubagentMeta         = "transcript.subagent_meta" // subagents/agent-<id>.meta.json, wrapped
+	EvTranscriptAttachment = "transcript.attachment"    // a skill_listing or agent_listing_delta attachment, trimmed
 )
 
-// transcriptKinds maps a record's type to its event name. Other types
-// (attachment, system, api-request, ...) are not imported.
+// EvHarnessVersion is hv's own record that a session started with a harness
+// version (source "hv"): {"event", "session_id", "harness_version_id", "hash", "cwd"}.
+// The scan that found it cannot be repeated later, so it is a raw event the
+// projection folds, not a derived column.
+const EvHarnessVersion = "hv.harness_version"
+
+// transcriptKinds maps a record's type to its event name. Of the other types
+// (attachment, system, api-request, ...) only the listing attachments are
+// imported (listingAttachments).
 var transcriptKinds = map[string]string{
 	"user":      EvTranscriptUser,
 	"assistant": EvTranscriptAssistant,
@@ -35,8 +43,11 @@ var transcriptKinds = map[string]string{
 // raw_events id (0 before insertion). It is the boundary: everything past it
 // trusts model.Event.
 func ParseEvent(seq int64, env model.Envelope) (model.Event, error) {
-	if env.Source == model.SourceTranscript {
+	switch env.Source {
+	case model.SourceTranscript:
 		return parseTranscriptEvent(seq, env)
+	case model.SourceHV:
+		return parseHVEvent(seq, env)
 	}
 	var head struct {
 		Name      string `json:"hook_event_name"`
@@ -97,6 +108,11 @@ func parseTranscriptEvent(seq int64, env model.Envelope) (model.Event, error) {
 		if head.IsSidechain {
 			ev.AgentID = head.AgentID
 		}
+	case head.Type == "attachment":
+		ev.Name = EvTranscriptAttachment
+		if head.IsSidechain {
+			ev.AgentID = head.AgentID
+		}
 	default:
 		return model.Event{}, errors.Join(ErrInvalid, errors.New("not an imported transcript record: "+head.Type))
 	}
@@ -104,6 +120,20 @@ func parseTranscriptEvent(seq int64, env model.Envelope) (model.Event, error) {
 		return model.Event{}, errors.Join(ErrInvalid, errors.New("transcript record needs sessionId (and agentId for meta)"))
 	}
 	return ev, nil
+}
+
+func parseHVEvent(seq int64, env model.Envelope) (model.Event, error) {
+	var head struct {
+		Event     string `json:"event"`
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(env.Payload, &head); err != nil {
+		return model.Event{}, errors.Join(ErrInvalid, err)
+	}
+	if head.Event == "" || head.SessionID == "" {
+		return model.Event{}, errors.Join(ErrInvalid, errors.New("hv event needs event and session_id"))
+	}
+	return model.Event{Seq: seq, ReceivedAt: env.ReceivedAt.UTC(), Source: env.Source, Name: head.Event, SessionID: head.SessionID, Raw: env.Payload}, nil
 }
 
 // CompactPayload normalizes payload bytes so a re-sent envelope hashes and

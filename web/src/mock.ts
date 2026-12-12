@@ -3,7 +3,8 @@
 // the backend. Both the snapshot and the deltas derive from the same clock.
 import type { Source } from './api'
 import { NotFoundError } from './api'
-import type { SessionDetail, SessionSummary, Span, Turn } from './types'
+import type { Coverage, SessionDetail, SessionSummary, Span, Turn } from './types'
+import coverage from './fixtures/coverage.json'
 import sessions from './fixtures/sessions.json'
 import demo from './fixtures/session-demo.json'
 import old from './fixtures/session-old.json'
@@ -38,8 +39,12 @@ function snapshotAt(elapsed: number): SessionDetail {
   }
 }
 
+const labCoverage = coverage as Coverage
+
 export const mockSource: Source = {
   listSessions: async () => sessions as SessionSummary[],
+  listProjects: async () => [{ cwd: labCoverage.cwd, sessions: labCoverage.sessions, last_session_at: '2026-12-12T01:30:00Z', version: labCoverage.version }],
+  getCoverage: async (cwd, since) => ({ ...labCoverage, cwd, since }),
   async getSession(id) {
     if (id === replayed.session.id) return snapshotAt(Date.now() - t0)
     const d = details[id]

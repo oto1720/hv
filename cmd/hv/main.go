@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const usage = "usage: hv serve [--addr host:port] [--redact] | hv hook [--redact] | hv import [path] [--redact] | hv dump <EventName>"
+const usage = "usage: hv serve [--addr host:port] [--redact] | hv hook [--redact] | hv import [path] [--redact] | hv index [dir] | hv dump <EventName>"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -29,6 +29,11 @@ func main() {
 	case "import":
 		if err := importCmd(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "hv import:", err)
+			os.Exit(1)
+		}
+	case "index":
+		if err := indexCmd(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "hv index:", err)
 			os.Exit(1)
 		}
 	case "dump":

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -187,6 +188,15 @@ func TestStaticFallback(t *testing.T) {
 	if code, _ := get(built, "/api/unknown"); code != 404 {
 		t.Fatalf("unknown api: %d", code)
 	}
+	// After an upgrade the browser must refetch index.html, which names the new bundle.
+	resp, err := http.Get(built.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("index.html Cache-Control = %q", cc)
+	}
 }
 
 func postImport(t *testing.T, ts *httptest.Server, body string) (int, map[string]any) {
@@ -221,6 +231,101 @@ func TestImportEndpoint(t *testing.T) {
 	}
 	for _, bad := range []string{`not json`, `{"path":"relative/dir"}`, `{"path":"/no/such/dir"}`} {
 		if code, _ := postImport(t, ts, bad); code != 400 {
+			t.Errorf("%s: got %d, want 400", bad, code)
+		}
+	}
+}
+
+func getJSON(t *testing.T, url string, into any) int {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	json.NewDecoder(resp.Body).Decode(into)
+	return resp.StatusCode
+}
+
+type coverageBody struct {
+	Sessions   int             `json:"sessions"`
+	Version    *map[string]any `json:"version"`
+	ScannedNow bool            `json:"scanned_now"`
+	Items      []struct {
+		Name   string         `json:"name"`
+		Counts map[string]int `json:"counts"`
+	} `json:"items"`
+	NeverInvoked []struct {
+		Name string `json:"name"`
+	} `json:"never_invoked"`
+	UndefinedInvoked []struct {
+		Name string `json:"name"`
+	} `json:"undefined_invoked"`
+}
+
+// Coverage of a project nobody indexed scans it on the spot; once indexed,
+// the recorded version is used and shows in the project list.
+func TestCoverageEndpoints(t *testing.T) {
+	t.Setenv("HV_CLAUDE_HOME", t.TempDir())
+	project := t.TempDir()
+	for _, name := range []string{"used", "idle"} {
+		p := filepath.Join(project, ".claude", "skills", name, "SKILL.md")
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("---\nname: "+name+"\n---\n"), 0o644)
+	}
+	ts := newServer(t, nil)
+	cwd, _ := json.Marshal(project)
+	for i, skill := range []string{"used", "ghost"} {
+		ev := `{"hook_event_name":"PreToolUse","session_id":"s1","prompt_id":"p1","cwd":` + string(cwd) +
+			`,"tool_name":"Skill","tool_use_id":"toolu_` + skill + `","tool_input":{"skill":"` + skill + `"}}`
+		if code, _ := post(t, ts, envelope(ev)); code != 200 {
+			t.Fatalf("event %d: %d", i, code)
+		}
+	}
+
+	url := ts.URL + "/api/coverage?cwd=" + project
+	var cov coverageBody
+	if code := getJSON(t, url, &cov); code != 200 {
+		t.Fatalf("coverage: %d", code)
+	}
+	if !cov.ScannedNow || cov.Version != nil || cov.Sessions != 1 {
+		t.Fatalf("unindexed coverage: %+v", cov)
+	}
+	got := map[string]map[string]int{}
+	for _, it := range cov.Items {
+		got[it.Name] = it.Counts
+	}
+	if got["used"]["model"] != 1 || got["idle"]["total"] != 0 || len(cov.NeverInvoked) != 1 || cov.NeverInvoked[0].Name != "idle" {
+		t.Fatalf("counts %v, never %v", got, cov.NeverInvoked)
+	}
+	if len(cov.UndefinedInvoked) != 1 || cov.UndefinedInvoked[0].Name != "ghost" {
+		t.Fatalf("undefined %v", cov.UndefinedInvoked)
+	}
+
+	body, _ := json.Marshal(map[string]string{"cwd": project})
+	resp, err := http.Post(ts.URL+"/api/index", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v model.HarnessVersion
+	json.NewDecoder(resp.Body).Decode(&v)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || v.ID == 0 || len(v.Inventory.Definitions) != 2 {
+		t.Fatalf("index: %d %+v", resp.StatusCode, v)
+	}
+	cov = coverageBody{}
+	getJSON(t, url, &cov)
+	if cov.ScannedNow || cov.Version == nil || (*cov.Version)["id"] != float64(v.ID) {
+		t.Fatalf("indexed coverage: %+v", cov)
+	}
+	var projects []map[string]any
+	getJSON(t, ts.URL+"/api/projects", &projects)
+	if len(projects) != 1 || projects[0]["cwd"] != project || projects[0]["sessions"] != float64(1) || projects[0]["version"] == nil {
+		t.Fatalf("projects = %v", projects)
+	}
+
+	for _, bad := range []string{"?cwd=relative", "?cwd=" + project + "&since=yesterday"} {
+		if code := getJSON(t, ts.URL+"/api/coverage"+bad, &map[string]any{}); code != 400 {
 			t.Errorf("%s: got %d, want 400", bad, code)
 		}
 	}

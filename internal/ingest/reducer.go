@@ -93,6 +93,7 @@ type metaFile struct {
 	AgentType   string `json:"agentType"`
 	Description string `json:"description"`
 	ToolUseID   string `json:"toolUseId"`
+	IsBuiltIn   bool   `json:"isBuiltIn"`
 }
 
 // command is a typed slash command from the transcript, waiting for its
@@ -154,6 +155,7 @@ type State struct {
 	// (learn records them; Project learns every event before folding).
 	origins    map[string]model.TurnOrigin // prompt_id -> transcript turnOrigin
 	agentTypes map[string]string           // agent_id -> meta.json agentType
+	builtIn    map[string]bool             // agent_id -> meta.json isBuiltIn
 
 	hooked     bool                // a hook event has been applied
 	curPrompt  map[string]string   // agent_id -> promptId of its latest transcript user record
@@ -175,6 +177,7 @@ func NewState(sessionID string) *State {
 		childOf:    map[string]string{},
 		origins:    map[string]model.TurnOrigin{},
 		agentTypes: map[string]string{},
+		builtIn:    map[string]bool{},
 		curPrompt:  map[string]string{},
 		pendingCmd: map[string]*command{},
 		lastSkill:  map[string]string{},
@@ -208,6 +211,9 @@ func (s *State) learn(ev model.Event) {
 		}
 		if f.AgentType != "" {
 			s.agentTypes[ev.AgentID] = f.AgentType
+		}
+		if f.IsBuiltIn {
+			s.builtIn[ev.AgentID] = true
 		}
 		if f.ToolUseID != "" && s.spawnedBy[ev.AgentID] == "" {
 			s.spawnedBy[ev.AgentID] = f.ToolUseID
@@ -260,7 +266,13 @@ var toolSpans = map[string]struct {
 // changed.
 func (s *State) Apply(ev model.Event) model.Delta {
 	s.learn(ev)
-	if ev.Source == model.SourceTranscript {
+	switch {
+	case ev.Name == EvTranscriptAttachment:
+		return s.flush() // listings feed coverage straight from raw_events
+	case ev.Source == model.SourceHV:
+		s.applyHV(ev)
+		return s.flush()
+	case ev.Source == model.SourceTranscript:
 		s.applyTranscript(ev)
 		return s.flush()
 	}
@@ -275,6 +287,24 @@ func (s *State) Apply(ev model.Event) model.Delta {
 		h(s, ev, &p)
 	}
 	return s.flush()
+}
+
+// applyHV folds hv's own records: the harness version the session started
+// with (the latest link wins, so a resumed session moves to its new version).
+func (s *State) applyHV(ev model.Event) {
+	if ev.Name != EvHarnessVersion || !s.started {
+		return
+	}
+	var p struct {
+		ID int64 `json:"harness_version_id"`
+	}
+	if json.Unmarshal(ev.Raw, &p) != nil || p.ID == 0 {
+		return
+	}
+	if cur := s.session.HarnessVersionID; cur == nil || *cur != p.ID {
+		s.session.HarnessVersionID = &p.ID
+		s.dirtySession = true
+	}
 }
 
 // onHook marks the session as hook-observed. Until then the transcript is
@@ -707,10 +737,14 @@ func (s *State) flush() model.Delta {
 	return d
 }
 
-// All returns the whole projection as one delta.
+// All returns the whole projection as one delta. A session no event started
+// (its raw events are all listings) has no session row.
 func (s *State) All() model.Delta {
-	sess := s.session
-	d := model.Delta{SessionID: s.session.ID, Session: &sess, Turns: []model.Turn{}, Spans: []model.Span{}}
+	d := model.Delta{SessionID: s.session.ID, Turns: []model.Turn{}, Spans: []model.Span{}}
+	if s.started {
+		sess := s.session
+		d.Session = &sess
+	}
 	for _, t := range s.turns {
 		d.Turns = append(d.Turns, copyTurn(t))
 	}
@@ -809,6 +843,10 @@ func (s *State) onSubagentMeta(ev model.Event) {
 	}
 	if sp.Name == "" && s.agentTypes[ev.AgentID] != "" {
 		sp.Name = s.agentTypes[ev.AgentID]
+		s.touch(sp.ID)
+	}
+	if s.builtIn[ev.AgentID] && sp.attrs["builtin"] != true {
+		sp.attrs = setAttr(sp.attrs, "builtin", true)
 		s.touch(sp.ID)
 	}
 }
