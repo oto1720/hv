@@ -1,0 +1,110 @@
+/* Geometry must match layout.ts: NODE_W 380, HEADER_H 56, ROW_H 32. */
+:root {
+  color-scheme: light;
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --line: #dde1e6;
+  --text: #1d232b;
+  --muted: #6b7480;
+  --ok: #2f9e5b;
+  --error: #d64545;
+  --pending: #d49a1f;
+  --running: #2f6fd6;
+  --slash: #0f8a7e;
+  --slash-bg: #e3f5f2;
+  --model: #7a4fd0;
+  --model-bg: #f0eafb;
+  font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button { font: inherit; color: inherit; cursor: pointer; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #eef0f3; padding: 1px 5px; border-radius: 4px; }
+
+.app { display: grid; grid-template-columns: 260px 1fr; height: 100vh; }
+main { min-width: 0; display: flex; flex-direction: column; }
+
+/* Session list */
+.session-list { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 12px 8px; }
+.session-list h1 { font-size: 16px; margin: 0 8px 12px; letter-spacing: 0.04em; }
+.session { display: block; width: 100%; text-align: left; border: 1px solid transparent; background: none; border-radius: 6px; padding: 8px; margin-bottom: 2px; }
+.session:hover { background: #f1f3f5; }
+.session.selected { background: #e8effb; border-color: #c5d6f3; }
+.session-top { display: flex; align-items: center; gap: 6px; }
+.session-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; animation: pulse 1.6s ease-in-out infinite; }
+
+.notice { color: var(--muted); padding: 8px; margin: 0; }
+.notice.error { color: var(--error); }
+.empty { margin: auto; color: var(--muted); max-width: 520px; line-height: 1.8; }
+.empty h2 { color: var(--text); font-size: 16px; }
+
+/* Session view */
+.session-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.turn-tabs { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); overflow-x: auto; flex: none; }
+.turn-tabs button { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 4px 12px; white-space: nowrap; }
+.turn-tabs button.selected { background: var(--text); color: #fff; border-color: var(--text); }
+.canvas { position: relative; flex: 1; min-height: 0; }
+
+/* Agent node */
+.agent-node { width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding-bottom: 8px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05); }
+.agent-node.agent-main { border-color: #b9c3d0; }
+.agent-node.selected { outline: 2px solid var(--running); }
+.agent-node.fresh { animation: fresh-node 2.5s ease-out; }
+.agent-header { position: relative; height: 56px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.agent-title { flex: 1; min-width: 0; }
+.agent-name { font-weight: 700; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-sub { color: var(--muted); font-size: 11px; }
+
+.row { position: relative; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 12px; cursor: pointer; border-left: 3px solid transparent; }
+.row:hover { background: #f5f7fa; }
+.row.selected { background: #e8effb; }
+.row.fresh { animation: fresh-row 2.5s ease-out; }
+.row-empty { color: var(--muted); cursor: default; }
+.row-skill.row-slash { background: var(--slash-bg); border-left-color: var(--slash); }
+.row-skill.row-model { background: var(--model-bg); border-left-color: var(--model); }
+.row-error .row-detail { color: var(--error); }
+.row-name { font-weight: 600; white-space: nowrap; }
+.row-detail { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+.row-dur { color: var(--muted); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.badge { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; flex: none; }
+.badge-tool { background: #eef0f3; color: var(--muted); }
+.badge-slash { background: var(--slash); color: #fff; }
+.badge-model { background: var(--model); color: #fff; }
+
+.status { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.status-ok { background: var(--ok); }
+.status-error { background: var(--error); }
+.status-pending { border: 2px solid var(--pending); animation: pulse 1.6s ease-in-out infinite; }
+.status-running { border: 2px solid #c9d8f3; border-top-color: var(--running); animation: spin 0.8s linear infinite; }
+
+.react-flow__handle.handle-row { width: 8px; height: 8px; background: #9aa5b3; border: none; }
+.agent-header .react-flow__handle.handle-row,
+.react-flow__handle.handle-in { opacity: 0; }
+.react-flow__handle.handle-in { top: 28px; }
+.edge-orphan path { stroke-dasharray: 5 4; }
+
+/* Span panel */
+.span-panel { position: absolute; top: 0; right: 0; bottom: 0; width: min(440px, 45%); background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; z-index: 10; box-shadow: -4px 0 12px rgba(0, 0, 0, 0.06); }
+.span-panel header { display: flex; justify-content: space-between; align-items: flex-start; padding: 12px; border-bottom: 1px solid var(--line); }
+.span-panel header button { border: none; background: none; font-size: 20px; line-height: 1; color: var(--muted); }
+.panel-title { font-weight: 700; font-size: 14px; word-break: break-all; }
+.panel-sub { color: var(--muted); font-size: 12px; }
+.span-panel pre { margin: 0; padding: 12px; overflow: auto; flex: 1; font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 50% { opacity: 0.35; } }
+@keyframes fresh-row { from { background: #fff3c4; } }
+@keyframes fresh-node { from { box-shadow: 0 0 0 4px #ffd75e; } }
+
+/* React Flow sets an inline pointer-events: none on nodes that are neither
+   draggable nor selectable, so real clicks fell through to the pane. */
+.react-flow__node {
+  pointer-events: all !important;
+}

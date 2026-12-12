@@ -1,0 +1,14 @@
+{
+  "session": { "id": "old-21c9", "cwd": "/Users/demo/projects/notes", "started_at": "2026-12-11T18:02:00+09:00", "ended_at": "2026-12-11T18:05:30+09:00" },
+  "turns": [
+    { "id": "q-1", "session_id": "old-21c9", "index": 0, "prompt": "今日のメモを整理して", "origin": "human",
+      "started_at": "2026-12-11T18:02:05+09:00", "ended_at": "2026-12-11T18:05:20+09:00", "prompt_ids": ["q-1"] }
+  ],
+  "spans": [
+    { "id": "main:old-21c9", "session_id": "old-21c9", "kind": "agent", "name": "main", "agent_id": "",
+      "started_at": "2026-12-11T18:02:00+09:00", "ended_at": "2026-12-11T18:05:30+09:00", "status": "ok" },
+    { "id": "toolu_x1", "parent_id": "main:old-21c9", "session_id": "old-21c9", "turn_id": "q-1", "kind": "tool", "name": "Edit",
+      "agent_id": "", "started_at": "2026-12-11T18:03:00+09:00", "ended_at": "2026-12-11T18:03:01+09:00", "status": "ok",
+      "attrs": { "file_path": "/Users/demo/projects/notes/today.md", "duration_ms": 18 } }
+  ]
+}

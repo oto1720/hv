@@ -1,0 +1,42 @@
+{
+  "session": { "id": "demo-7f3a", "cwd": "/Users/demo/projects/sample-app", "started_at": "2026-12-12T10:27:00+09:00" },
+  "turns": [
+    { "id": "p-1", "session_id": "demo-7f3a", "index": 0, "prompt": "/count-files してから README を読んで", "origin": "human",
+      "started_at": "2026-12-12T10:27:00+09:00", "ended_at": "2026-12-12T10:27:08+09:00", "prompt_ids": ["p-1"] },
+    { "id": "p-2", "session_id": "demo-7f3a", "index": 1, "prompt": "サブエージェントで src 以下を調べて、俳句にまとめて", "origin": "human",
+      "started_at": "2026-12-12T10:27:10+09:00", "prompt_ids": ["p-2"] }
+  ],
+  "spans": [
+    { "id": "main:demo-7f3a", "session_id": "demo-7f3a", "kind": "agent", "name": "main", "agent_id": "",
+      "started_at": "2026-12-12T10:27:00+09:00", "status": "running" },
+    { "id": "slash:p-1", "parent_id": "main:demo-7f3a", "session_id": "demo-7f3a", "turn_id": "p-1", "kind": "skill", "name": "count-files",
+      "agent_id": "", "trigger": "slash", "started_at": "2026-12-12T10:27:01+09:00", "ended_at": "2026-12-12T10:27:01+09:00", "status": "ok",
+      "attrs": { "command_source": "projectSettings" } },
+    { "id": "toolu_01", "parent_id": "main:demo-7f3a", "session_id": "demo-7f3a", "turn_id": "p-1", "kind": "tool", "name": "Bash",
+      "agent_id": "", "started_at": "2026-12-12T10:27:03+09:00", "ended_at": "2026-12-12T10:27:04+09:00", "status": "ok",
+      "attrs": { "command": "find . -type f | wc -l", "description": "ファイル数を数える", "duration_ms": 812 } },
+    { "id": "toolu_02", "parent_id": "main:demo-7f3a", "session_id": "demo-7f3a", "turn_id": "p-1", "kind": "tool", "name": "Read",
+      "agent_id": "", "started_at": "2026-12-12T10:27:06+09:00", "ended_at": "2026-12-12T10:27:07+09:00", "status": "ok",
+      "attrs": { "file_path": "/Users/demo/projects/sample-app/README.md", "duration_ms": 41 } },
+    { "id": "toolu_03", "parent_id": "main:demo-7f3a", "session_id": "demo-7f3a", "turn_id": "p-2", "kind": "tool", "name": "Agent",
+      "agent_id": "", "started_at": "2026-12-12T10:27:12+09:00", "ended_at": "2026-12-12T10:27:30+09:00", "status": "ok",
+      "attrs": { "subagent_type": "lister", "description": "src 以下の構成を調べる", "duration_ms": 17950 } },
+    { "id": "agent:aeca769be508067d1", "parent_id": "toolu_03", "session_id": "demo-7f3a", "turn_id": "p-2", "kind": "agent", "name": "lister",
+      "agent_id": "aeca769be508067d1", "started_at": "2026-12-12T10:27:13+09:00", "ended_at": "2026-12-12T10:27:29+09:00", "status": "ok" },
+    { "id": "toolu_04", "parent_id": "agent:aeca769be508067d1", "session_id": "demo-7f3a", "turn_id": "p-2", "kind": "tool", "name": "Glob",
+      "agent_id": "aeca769be508067d1", "started_at": "2026-12-12T10:27:15+09:00", "ended_at": "2026-12-12T10:27:16+09:00", "status": "ok",
+      "attrs": { "duration_ms": 120 } },
+    { "id": "toolu_05", "parent_id": "agent:aeca769be508067d1", "session_id": "demo-7f3a", "turn_id": "p-2", "kind": "tool", "name": "Bash",
+      "agent_id": "aeca769be508067d1", "started_at": "2026-12-12T10:27:18+09:00", "ended_at": "2026-12-12T10:27:20+09:00", "status": "error",
+      "attrs": { "command": "cat src/missing.ts", "error": "cat: src/missing.ts: No such file or directory" } },
+    { "id": "toolu_06", "parent_id": "agent:aeca769be508067d1", "session_id": "demo-7f3a", "turn_id": "p-2", "kind": "tool", "name": "Grep",
+      "agent_id": "aeca769be508067d1", "started_at": "2026-12-12T10:27:22+09:00", "ended_at": "2026-12-12T10:27:27+09:00", "status": "ok",
+      "attrs": { "duration_ms": 95 } },
+    { "id": "toolu_07", "parent_id": "main:demo-7f3a", "session_id": "demo-7f3a", "turn_id": "p-2", "kind": "skill", "name": "haiku-poet",
+      "agent_id": "", "trigger": "model", "started_at": "2026-12-12T10:27:32+09:00", "ended_at": "2026-12-12T10:27:33+09:00", "status": "ok",
+      "attrs": { "duration_ms": 30 } },
+    { "id": "toolu_08", "parent_id": "main:demo-7f3a", "session_id": "demo-7f3a", "turn_id": "p-2", "kind": "tool", "name": "Write",
+      "agent_id": "", "started_at": "2026-12-12T10:27:36+09:00", "status": "pending",
+      "attrs": { "file_path": "/Users/demo/projects/sample-app/haiku.md" } }
+  ]
+}
