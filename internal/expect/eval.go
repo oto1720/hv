@@ -3,6 +3,7 @@ package expect
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -131,7 +132,10 @@ func newTurn(session model.Session, t model.Turn, spans []model.Span) *turn {
 	return c
 }
 
+// relative is p from cwd with forward slashes, so a glob written with "/"
+// also matches Windows paths.
 func relative(cwd, p string) string {
+	p, cwd = filepath.ToSlash(p), filepath.ToSlash(cwd)
 	if cwd != "" {
 		if rest, ok := strings.CutPrefix(p, strings.TrimSuffix(cwd, "/")+"/"); ok {
 			return rest

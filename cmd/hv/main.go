@@ -9,7 +9,10 @@ import (
 	"time"
 )
 
-const usage = "usage: hv serve [--addr host:port] [--redact] | hv hook [--redact] | hv import [path] [--redact] | hv index [dir] | hv eval [--rules path] [--strict] [session-id... | transcript.jsonl...] | hv dump <EventName>"
+// version is set at release time with -ldflags "-X main.version=...".
+var version = "dev"
+
+const usage = "usage: hv version | hv serve [--addr host:port] [--redact] | hv hook [--redact] | hv import [path] [--redact] | hv index [dir] | hv eval [--rules path] [--strict] [session-id... | transcript.jsonl...] | hv dump <EventName>"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -17,6 +20,8 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "version", "--version":
+		fmt.Println("hv", version)
 	case "hook":
 		// Fail-open: whatever happens, exit 0 and print nothing to stdout.
 		hook(os.Stdin, os.Args[2:])

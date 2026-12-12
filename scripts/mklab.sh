@@ -7,23 +7,19 @@ LAB=${1:-$HOME/hv-lab}
 HV=${HV_BIN:-$(command -v hv)}
 MODE=${MODE:-dump}
 
-# WorktreeCreate is left out on purpose: its command hook must print the
-# worktree path on stdout, so a silent dump hook would break worktree creation.
-EVENTS=(SessionStart Setup UserPromptSubmit UserPromptExpansion PreSkillShellCommand
-  PreToolUse PermissionRequest PermissionDenied PostToolUse PostToolUseFailure
-  PostToolBatch Notification MessageDisplay SubagentStart SubagentStop TaskCreated
-  TaskCompleted Stop StopFailure Interrupt TeammateIdle InstructionsLoaded
-  ConfigChange CwdChanged DirectoryAdded FileChanged WorktreeRemove PreCompact
-  PostCompact PreModelSwitch PostModelSwitch Elicitation ElicitationResult SessionEnd)
+# The events are the plugin's (plugin/hooks/hooks.json), which leaves out
+# WorktreeCreate: its command hook must print the worktree path on stdout,
+# so a silent hook would break worktree creation.
+HOOKS_JSON=$(cd "$(dirname "$0")/.." && pwd)/plugin/hooks/hooks.json
 
 mkdir -p "$LAB/.claude/agents" "$LAB/.claude/skills/haiku-poet" "$LAB/.claude/skills/count-files" "$LAB/.claude/skills/git-peek"
 cd "$LAB"
 [ -d .git ] || git init -q
 
-printf '%s\n' "${EVENTS[@]}" | jq -R . | jq -s --arg hv "$HV" --arg mode "$MODE" '{
+jq --arg hv "$HV" --arg mode "$MODE" '.hooks | keys | {
   permissions: {allow: ["Bash(ls *)", "Bash(ls)", "Bash(wc *)", "Bash(git branch *)", "Write", "Edit", "Read"]},
   hooks: (map({key: ., value: [{matcher: "*", hooks: [{type: "command", command: $hv, args: (if $mode == "hook" then ["hook"] else ["dump", .] end)}]}]}) | from_entries)
-}' > .claude/settings.json
+}' "$HOOKS_JSON" > .claude/settings.json
 
 cat > .claude/agents/lister.md <<'EOF'
 ---

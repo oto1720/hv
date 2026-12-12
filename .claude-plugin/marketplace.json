@@ -1,0 +1,12 @@
+{
+  "name": "hv",
+  "description": "hv (Harness Visualizer): see which agents and skills Claude Code ran, and whether that matched your design.",
+  "owner": { "name": "oto1720", "url": "https://github.com/oto1720" },
+  "plugins": [
+    {
+      "name": "hv",
+      "source": "./plugin",
+      "description": "Sends every Claude Code hook event to hv. Needs the hv binary on PATH."
+    }
+  ]
+}

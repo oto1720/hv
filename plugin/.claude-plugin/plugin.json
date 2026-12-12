@@ -1,0 +1,10 @@
+{
+  "name": "hv",
+  "version": "0.1.0",
+  "description": "Sends every Claude Code hook event to hv (Harness Visualizer). Needs the hv binary on PATH and hv serve running.",
+  "author": { "name": "oto1720", "url": "https://github.com/oto1720" },
+  "homepage": "https://github.com/oto1720/hv",
+  "repository": "https://github.com/oto1720/hv",
+  "license": "MIT",
+  "keywords": ["hooks", "observability", "visualizer"]
+}

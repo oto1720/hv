@@ -166,7 +166,7 @@ rules:
 
 - 対象の書き方：文字列 `agent:名前` / `skill:名前` / `tool:名前`、または `{tool: Bash, command_matches: "正規表現", path: "glob"}`、`{skill: x, trigger: slash|model}`、`{agent: x}`。`tool` を省いて `command_matches` / `path` だけを書くと「その入力を持つどのツールでも」。
 - `when` のキーはすべて AND。`prompt_matches` はターンを開いたプロンプトに対する正規表現（Go の RE2）。`tool` / `skill` / `agent`（と `path` / `command_matches` / `trigger`）は、ターンのどれかの span に当てはまること。`before` / `after` には `when` の span 条件が必須で、当てはまった span ひとつひとつが基準になる。
-- 名前の突き合わせ：agent は `agent_type`、skill は名前。プラグインのものは `<plugin>:<name>` と `<name>` のどちらで書いても一致する（インベントリを使わないので、`<name>` はどのプラグインのものにも一致する）。`path` は `file_path` を、cwd の下ならそこからの相対パスに、外なら絶対パスのまま照合する。glob の `*` と `?` は `/` をまたがず、`**` はまたぐ（`**/` は 0 階層にも一致）。
+- 名前の突き合わせ：agent は `agent_type`、skill は名前。プラグインのものは `<plugin>:<name>` と `<name>` のどちらで書いても一致する（インベントリを使わないので、`<name>` はどのプラグインのものにも一致する）。`path` は `file_path` を、cwd の下ならそこからの相対パスに、外なら絶対パスのまま照合する（どちらも区切りは `/`。Windows の `\` は `/` にしてから比べる）。glob の `*` と `?` は `/` をまたがず、`**` はまたぐ（`**/` は 0 階層にも一致）。
 - 範囲は1ターン（人のプロンプトと、そのあとに届くバックグラウンドの報告まで）。サブエージェントの中の span も含む。順番は span の `started_at`、同じなら id 順。
 
 | 種類 | 値 | 合格 | 違反 | 不明 |
