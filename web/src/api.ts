@@ -1,4 +1,4 @@
-import type { Coverage, Delta, Project, SessionDetail, SessionSummary } from './types'
+import type { Coverage, Delta, Project, SessionDetail, SessionSummary, Verdicts } from './types'
 
 export class NotFoundError extends Error {}
 
@@ -16,6 +16,7 @@ export interface Source {
   listProjects(): Promise<Project[]>
   // since: RFC 3339, null = every session.
   getCoverage(cwd: string, since: string | null): Promise<Coverage>
+  getVerdicts(sessionId: string): Promise<Verdicts>
 }
 
 async function getJSON<T>(url: string): Promise<T> {
@@ -49,4 +50,10 @@ export const httpSource: Source = {
     if (since) q.set('since', since)
     return getJSON<Coverage>(`/api/coverage?${q}`)
   },
+  getVerdicts: (id) =>
+    getJSON<Verdicts>(`/api/sessions/${encodeURIComponent(id)}/verdicts`).then((v) => ({
+      ...v,
+      errors: v.errors ?? [],
+      verdicts: (v.verdicts ?? []).map((x) => ({ ...x, evidence_span_ids: x.evidence_span_ids ?? [] })),
+    })),
 }

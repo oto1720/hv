@@ -45,6 +45,7 @@ export const mockSource: Source = {
   listSessions: async () => sessions as SessionSummary[],
   listProjects: async () => [{ cwd: labCoverage.cwd, sessions: labCoverage.sessions, last_session_at: '2026-12-12T01:30:00Z', version: labCoverage.version }],
   getCoverage: async (cwd, since) => ({ ...labCoverage, cwd, since }),
+  getVerdicts: async () => ({ rules_path: '', rules_found: false, rule_count: 0, errors: [], verdicts: [] }),
   async getSession(id) {
     if (id === replayed.session.id) return snapshotAt(Date.now() - t0)
     const d = details[id]

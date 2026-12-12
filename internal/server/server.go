@@ -17,6 +17,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/oto1720/hv/internal/coverage"
+	"github.com/oto1720/hv/internal/expect"
 	"github.com/oto1720/hv/internal/ingest"
 	"github.com/oto1720/hv/internal/model"
 	"github.com/oto1720/hv/internal/store"
@@ -44,6 +45,7 @@ func New(svc *ingest.Service, st *store.Store, hub *Hub, dist fs.FS) *echo.Echo 
 	e.POST("/api/import", s.postImport)
 	e.GET("/api/sessions", s.listSessions)
 	e.GET("/api/sessions/:id", s.getSession)
+	e.GET("/api/sessions/:id/verdicts", s.getVerdicts)
 	e.GET("/api/stream", s.stream)
 	e.GET("/api/projects", s.listProjects)
 	e.GET("/api/coverage", s.getCoverage)
@@ -112,6 +114,46 @@ func (s *Server) getSession(c echo.Context) error {
 		return err
 	}
 	return c.JSON(http.StatusOK, map[string]any{"session": ss, "turns": turns, "spans": spans})
+}
+
+// verdictsResponse is GET /api/sessions/:id/verdicts. A rules file that is
+// missing (RulesFound false) or does not parse (Errors) gives no verdicts.
+type verdictsResponse struct {
+	RulesPath  string          `json:"rules_path"`
+	RulesFound bool            `json:"rules_found"`
+	RuleCount  int             `json:"rule_count"`
+	Errors     []expect.Error  `json:"errors"`
+	Verdicts   []model.Verdict `json:"verdicts"`
+}
+
+// getVerdicts judges the session against <cwd>/.claude/hv.expect.yaml,
+// read fresh on every request so edits show on the next refresh.
+func (s *Server) getVerdicts(c echo.Context) error {
+	ss, turns, spans, err := s.st.GetSession(c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		return echo.NewHTTPError(http.StatusNotFound, "session not found")
+	}
+	if err != nil {
+		return err
+	}
+	resp := verdictsResponse{Errors: []expect.Error{}, Verdicts: []model.Verdict{}}
+	if ss.CWD == "" {
+		return c.JSON(http.StatusOK, resp)
+	}
+	resp.RulesPath = expect.Path(ss.CWD)
+	rules, err := expect.Load(resp.RulesPath)
+	var perr *expect.Errors
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case errors.As(err, &perr):
+		resp.RulesFound, resp.Errors = true, perr.List
+	case err != nil:
+		resp.RulesFound, resp.Errors = true, []expect.Error{{Message: err.Error()}}
+	default:
+		resp.RulesFound, resp.RuleCount = true, len(rules)
+		resp.Verdicts = expect.Evaluate(rules, ss, turns, spans)
+	}
+	return c.JSON(http.StatusOK, resp)
 }
 
 func (s *Server) listProjects(c echo.Context) error {

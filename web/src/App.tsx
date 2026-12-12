@@ -2,6 +2,7 @@ import { ReactFlowProvider } from '@xyflow/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Source } from './api'
 import CoverageView from './Coverage'
+import EvalView, { failCount, useVerdicts } from './Eval'
 import { buildGraph } from './layout'
 import type { Live } from './live'
 import { type Route, useRoute } from './route'
@@ -83,10 +84,14 @@ function SessionView({ live, fresh, spanId, onSelectSpan, centerOn, onCentered }
   const span = spanId ? live.spans.get(spanId) : undefined
   const onSelect = useCallback((id: string) => onSelectSpan(id), [onSelectSpan])
 
-  // A linked span hidden by the turn filter: show every turn so it can be centered.
+  // A linked span hidden by the turn filter: show its turn (or every turn,
+  // if it is not in its own) so it can be centered.
   useEffect(() => {
-    if (centerOn && live.spans.has(centerOn) && !graph.locate(centerOn)) setTurnId(null)
-  }, [centerOn, live.spans, graph])
+    const span = centerOn ? live.spans.get(centerOn) : undefined
+    if (!span || turnId === null || graph.locate(span.id)) return
+    const own = span.turn_id ?? null
+    setTurnId(own !== turnId ? own : null)
+  }, [centerOn, live.spans, graph, turnId])
 
   return (
     <section className="session-view">
@@ -142,6 +147,7 @@ function Sessions({ source, route, navigate, external }: {
 }) {
   const { sessions, error } = useSessions(source)
   const { state, fresh } = useLiveSession(source, route.sessionId)
+  const verdicts = useVerdicts(source, route.sessionId, state.kind === 'ready' ? state.live : null, route.tab)
   const [centerOn, setCenterOn] = useState(route.spanId)
   const onCentered = useCallback(() => setCenterOn(null), [])
 
@@ -151,12 +157,37 @@ function Sessions({ source, route, navigate, external }: {
 
   // Open the newest session when nothing is selected.
   useEffect(() => {
-    if (!route.sessionId && sessions?.length) navigate({ view: 'sessions', sessionId: sessions[0].id, spanId: null }, true)
+    if (!route.sessionId && sessions?.length) navigate({ view: 'sessions', sessionId: sessions[0].id, spanId: null, tab: route.tab }, true)
   }, [route.sessionId, sessions])
 
   const onSelectSpan = useCallback(
-    (spanId: string | null) => navigate({ view: 'sessions', sessionId: route.sessionId, spanId }),
+    (spanId: string | null) => navigate({ view: 'sessions', sessionId: route.sessionId, spanId, tab: 'tree' }),
     [route.sessionId],
+  )
+  // From the judging view: open the tree on a verdict's evidence span.
+  const openSpan = useCallback(
+    (spanId: string) => {
+      navigate({ view: 'sessions', sessionId: route.sessionId, spanId, tab: 'tree' })
+      setCenterOn(spanId)
+    },
+    [route.sessionId],
+  )
+  const fails = failCount(verdicts)
+  const sessionTabs = (
+    <div className="session-tabs">
+      <button
+        className={route.tab === 'tree' ? 'selected' : ''}
+        onClick={() => route.tab !== 'tree' && navigate({ view: 'sessions', sessionId: route.sessionId, spanId: null, tab: 'tree' })}
+      >
+        ツリー
+      </button>
+      <button
+        className={route.tab === 'eval' ? 'selected' : ''}
+        onClick={() => route.tab !== 'eval' && navigate({ view: 'sessions', sessionId: route.sessionId, spanId: null, tab: 'eval' })}
+      >
+        判定{fails > 0 ? <span className="tab-fails">違反 {fails}</span> : null}
+      </button>
+    </div>
   )
 
   let main
@@ -183,18 +214,28 @@ function Sessions({ source, route, navigate, external }: {
     main = <div className="empty">セッションが見つかりません。</div>
   } else if (state.kind === 'error') {
     main = <div className="empty">読み込みに失敗しました：{state.message}</div>
+  } else if (route.tab === 'eval') {
+    main = (
+      <>
+        {sessionTabs}
+        <EvalView live={state.live} state={verdicts} onOpenSpan={openSpan} />
+      </>
+    )
   } else {
     main = (
-      <ReactFlowProvider key={route.sessionId}>
-        <SessionView
-          live={state.live}
-          fresh={fresh}
-          spanId={route.spanId}
-          onSelectSpan={onSelectSpan}
-          centerOn={centerOn}
-          onCentered={onCentered}
-        />
-      </ReactFlowProvider>
+      <>
+        {sessionTabs}
+        <ReactFlowProvider key={route.sessionId}>
+          <SessionView
+            live={state.live}
+            fresh={fresh}
+            spanId={route.spanId}
+            onSelectSpan={onSelectSpan}
+            centerOn={centerOn}
+            onCentered={onCentered}
+          />
+        </ReactFlowProvider>
+      </>
     )
   }
 
@@ -204,7 +245,7 @@ function Sessions({ source, route, navigate, external }: {
         sessions={sessions}
         error={error}
         selectedId={route.sessionId}
-        onSelect={(id) => navigate({ view: 'sessions', sessionId: id, spanId: null })}
+        onSelect={(id) => navigate({ view: 'sessions', sessionId: id, spanId: null, tab: route.tab })}
       />
       <main>{main}</main>
     </div>
@@ -215,7 +256,7 @@ export default function App({ source }: { source: Source }) {
   const { route, navigate, external } = useRoute()
   // Each view reopens where it was left.
   const last = useRef<Record<Route['view'], Route>>({
-    sessions: { view: 'sessions', sessionId: null, spanId: null },
+    sessions: { view: 'sessions', sessionId: null, spanId: null, tab: 'tree' },
     coverage: { view: 'coverage', cwd: null },
   })
   last.current[route.view] = route

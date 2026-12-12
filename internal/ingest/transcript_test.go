@@ -151,6 +151,25 @@ func TestTranscriptOnlyTrees(t *testing.T) {
 	}
 }
 
+// hv eval folds a transcript in memory; it must give what hv import stores.
+func TestProjectTranscriptsMatchesImport(t *testing.T) {
+	for _, sc := range ingesttest.Scenarios(t) {
+		t.Run(sc, func(t *testing.T) {
+			mains, _ := filepath.Glob(filepath.Join(ingesttest.Root(), sc, "transcript", "*.jsonl"))
+			if len(mains) != 1 {
+				t.Fatalf("main transcripts: %v", mains)
+			}
+			ds, err := ingest.ProjectTranscripts(mains[0])
+			if err != nil || len(ds) != 1 {
+				t.Fatalf("got %d sessions, err %v", len(ds), err)
+			}
+			if got, want := render(ds[0]), strings.TrimPrefix(transcriptTrees[sc], "\n"); got != want {
+				t.Errorf("tree mismatch\n--- got\n%s--- want\n%s", got, want)
+			}
+		})
+	}
+}
+
 func spanIDs(d model.Delta) []string {
 	var ids []string
 	for _, sp := range d.Spans {

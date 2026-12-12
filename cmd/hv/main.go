@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const usage = "usage: hv serve [--addr host:port] [--redact] | hv hook [--redact] | hv import [path] [--redact] | hv index [dir] | hv dump <EventName>"
+const usage = "usage: hv serve [--addr host:port] [--redact] | hv hook [--redact] | hv import [path] [--redact] | hv index [dir] | hv eval [--rules path] [--strict] [session-id... | transcript.jsonl...] | hv dump <EventName>"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -36,6 +36,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "hv index:", err)
 			os.Exit(1)
 		}
+	case "eval":
+		os.Exit(evalCmd(os.Args[2:], os.Stdout, os.Stderr))
 	case "dump":
 		event := "unknown"
 		if len(os.Args) > 2 {

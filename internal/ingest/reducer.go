@@ -379,7 +379,8 @@ func (s *State) onPrompt(ev model.Event, p *payload) { s.openTurn(ev, p.Prompt) 
 
 // openTurn implements the turn rule: a human prompt opens a turn; a system
 // prompt joins the current turn, or opens one if there is none yet. The
-// first prompt seen for a prompt_id (hook or transcript) wins.
+// first prompt seen for a prompt_id (hook or transcript) wins. A joining
+// prompt reopens the turn: it runs until that prompt's Stop.
 func (s *State) openTurn(ev model.Event, prompt *string) {
 	if ev.PromptID == "" || s.turnOf[ev.PromptID] != nil {
 		return
@@ -388,6 +389,7 @@ func (s *State) openTurn(ev model.Event, prompt *string) {
 	if system && len(s.turns) > 0 {
 		t := s.turns[len(s.turns)-1]
 		t.PromptIDs = append(t.PromptIDs, ev.PromptID)
+		t.EndedAt = nil
 		s.turnOf[ev.PromptID] = t
 		s.touchTurn(t.ID)
 		return

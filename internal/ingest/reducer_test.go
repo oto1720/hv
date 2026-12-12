@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oto1720/hv/internal/ingest"
 	"github.com/oto1720/hv/internal/ingest/ingesttest"
@@ -219,6 +220,36 @@ func TestSystemPromptWithoutTurnOpensSystemTurn(t *testing.T) {
 	d := p.Apply(ev)
 	if len(d.Turns) != 1 || d.Turns[0].Origin != model.OriginSystem || d.Turns[0].ID != "p1" {
 		t.Fatalf("turns = %+v", d.Turns)
+	}
+}
+
+// A background report joins the ended turn and reopens it until its own Stop.
+func TestSystemPromptReopensTurnUntilItsStop(t *testing.T) {
+	p := ingest.NewProjector()
+	at := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	var turn model.Turn
+	for i, e := range []string{
+		`{"hook_event_name":"UserPromptSubmit","session_id":"s","prompt_id":"p1","prompt":"go"}`,
+		`{"hook_event_name":"Stop","session_id":"s","prompt_id":"p1"}`,
+		`{"hook_event_name":"UserPromptSubmit","session_id":"s","prompt_id":"p2","prompt":"<task-notification>done"}`,
+		`{"hook_event_name":"Stop","session_id":"s","prompt_id":"p2"}`,
+	} {
+		ev, err := ingest.ParseEvent(int64(i+1), model.Envelope{ReceivedAt: at.Add(time.Duration(i) * time.Second), Payload: []byte(e)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Apply(ev)
+		turns := p.All()[0].Turns
+		if len(turns) != 1 {
+			t.Fatalf("after event %d: %d turns", i, len(turns))
+		}
+		turn = turns[0]
+		if open := turn.EndedAt == nil; open != (i%2 == 0) {
+			t.Fatalf("after event %d: ended_at = %v", i, turn.EndedAt)
+		}
+	}
+	if !turn.EndedAt.Equal(at.Add(3 * time.Second)) {
+		t.Fatalf("ended_at = %v, want the second Stop", turn.EndedAt)
 	}
 }
 

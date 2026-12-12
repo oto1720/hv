@@ -1,4 +1,4 @@
-# hv HTTP API（フェーズ3）
+# hv HTTP API（フェーズ4）
 
 サーバーは `127.0.0.1:7878`（`HV_ADDR` で変更）だけで待ち受ける。型は `internal/model` の JSON タグに従う。
 
@@ -96,6 +96,52 @@ cwd のハーネスの、定義ごとの呼び出し回数。`since` を省く�
 ```
 
 turns は index 順、spans は started_at 順。404：セッションが無い。
+
+## GET /api/sessions/:id/verdicts
+
+セッションを `<session の cwd>/.claude/hv.expect.yaml` で判定した結果。ファイルはリクエストのたびに読み直す。判定は保存しない（毎回計算する）。
+
+```json
+{"rules_path": "/Users/me/proj/.claude/hv.expect.yaml", "rules_found": true, "rule_count": 5,
+ "errors": [{"line": 12, "message": "..."}],
+ "verdicts": [{"turn_id": "...", "rule": "mainに直接pushしない", "result": "fail",
+               "evidence_span_ids": ["toolu_..."], "message": "禁止されている Bash(git push origin main) があります"}]}
+```
+
+- ファイルが無い：`rules_found: false`、`verdicts: []`。セッションの cwd が分からないときは `rules_path: ""`。
+- 書き間違い：HTTP 200 のまま `errors` に行番号付きで全部入り、`verdicts: []`。読めないとき（権限など）は `line: 0`。
+- `verdicts` はターンの index 順、その中はファイルのルール順。`when` が当てはまらないターンには、そのルールの判定を出さない。
+- `evidence_span_ids` は必ず配列。違反した span、またはルールを満たした span。「呼ばれていない」ことが根拠のときは空。
+- 404：セッションが無い。
+
+`hv eval [--rules path] [--strict] [session-id... | transcript.jsonl...]` は同じ判定を CLI で行う。セッション ID は `hv serve` が動いていればそこから、なければデータベースから読む。`.jsonl` はデータベースを使わずにメモリ上で組み立てる。引数なしは、今のディレクトリが cwd のいちばん新しいセッション。終了コードは、違反があれば 1、ルールファイルや引数の誤り・読み込みの失敗は 2、それ以外は 0（`--strict` では不明も 1）。
+
+### hv.expect.yaml
+
+```yaml
+rules:
+  - name: Kotlinを編集したら規約skillを先に読む   # 必須。重複は不可
+    when: { tool: Edit, path: "**/*.kt" }          # 省略すると全ターン
+    expect:
+      before: skill:kotlin-style                   # 種類は1つだけ
+```
+
+- 対象の書き方：文字列 `agent:名前` / `skill:名前` / `tool:名前`、または `{tool: Bash, command_matches: "正規表現", path: "glob"}`、`{skill: x, trigger: slash|model}`、`{agent: x}`。`tool` を省いて `command_matches` / `path` だけを書くと「その入力を持つどのツールでも」。
+- `when` のキーはすべて AND。`prompt_matches` はターンを開いたプロンプトに対する正規表現（Go の RE2）。`tool` / `skill` / `agent`（と `path` / `command_matches` / `trigger`）は、ターンのどれかの span に当てはまること。`before` / `after` には `when` の span 条件が必須で、当てはまった span ひとつひとつが基準になる。
+- 名前の突き合わせ：agent は `agent_type`、skill は名前。プラグインのものは `<plugin>:<name>` と `<name>` のどちらで書いても一致する（インベントリを使わないので、`<name>` はどのプラグインのものにも一致する）。`path` は `file_path` を、cwd の下ならそこからの相対パスに、外なら絶対パスのまま照合する。glob の `*` と `?` は `/` をまたがず、`**` はまたぐ（`**/` は 0 階層にも一致）。
+- 範囲は1ターン（人のプロンプトと、そのあとに届くバックグラウンドの報告まで）。サブエージェントの中の span も含む。順番は span の `started_at`、同じなら id 順。
+
+| 種類 | 値 | 合格 | 違反 | 不明 |
+| --- | --- | --- | --- | --- |
+| `invoked` | 1つかリスト | すべてある | ターンが終わってどれかが無い | ターンが続いていて、まだ無い |
+| `order` | リスト | その順に部分列として現れる | ターンが終わって順に並ばない | ターンが続いていて、まだ揃わない |
+| `before` | 1つかリスト | 基準のすべてについて、その前にすべてある | 前に無い基準がある（ターン中でもすぐ決まる） | — |
+| `after` | 1つかリスト | 基準のすべてについて、そのあとにすべてある | ターンが終わって、あとに無い基準がある | ターンが続いていて、まだ無い |
+| `before_stop` | 1つかリスト | ターンが終わる前（最後の Stop より前に始まった span）にすべてある | ターンが終わってどれかが無い | ターンが続いていて、まだ無い |
+| `forbid` | 1つかリスト | ターンが終わって1つも無い | どれかがある（すぐ決まる） | ターンが続いていて、まだ無い |
+
+- 「ターンが終わった」は、セッションが終わったか、ターンの最後の Stop が届いていて、ターンの中のサブエージェントがすべてその Stop より前に終わっていること。あとで終わったバックグラウンドのサブエージェントは報告のプロンプトでターンを開き直すので、それまでは終わっていない扱い。
+- 判定に必要なデータが無いときも不明：redact でプロンプトが無いときの `prompt_matches`、`command_matches` / `path` で名前を指定したツールに `command` / `file_path` が記録されていないとき。
 
 ## GET /api/stream?session=<id>
 

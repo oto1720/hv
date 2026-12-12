@@ -205,3 +205,26 @@ type HarnessVersion struct {
 	LastSeenAt time.Time `json:"last_seen_at"`
 	Inventory  Inventory `json:"inventory"`
 }
+
+// Result is a verdict's outcome. Unknown means hv cannot decide yet: the
+// turn is still running and the outcome could change, or data the rule
+// needs was not recorded (redacted prompt, missing tool input).
+type Result string
+
+const (
+	ResultPass    Result = "pass"
+	ResultFail    Result = "fail"
+	ResultUnknown Result = "unknown"
+)
+
+// Verdict is one rule of .claude/hv.expect.yaml judged on one turn. It is
+// computed on demand and never stored. EvidenceSpanIDs are the spans the
+// result rests on (the violating calls, or the calls that satisfied the
+// rule); empty when the evidence is an absence.
+type Verdict struct {
+	TurnID          string   `json:"turn_id"`
+	Rule            string   `json:"rule"`
+	Result          Result   `json:"result"`
+	EvidenceSpanIDs []string `json:"evidence_span_ids"`
+	Message         string   `json:"message"`
+}

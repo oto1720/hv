@@ -429,3 +429,42 @@ func marshalNoEscape(v any) ([]byte, error) {
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
+
+// ProjectTranscripts derives the sessions in the transcript files under path
+// (see FindTranscripts) in memory, without a database: the same projection
+// hv import stores, one delta per session that has a session row.
+func ProjectTranscripts(path string) ([]model.Delta, error) {
+	groups, err := FindTranscripts(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Delta
+	for _, g := range groups {
+		seen := map[string]bool{}
+		var rows []store.Raw
+		for _, f := range g {
+			rs, _, err := readTranscript(f, store.TranscriptFile{}, false)
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range rs {
+				if !seen[r.Key] {
+					seen[r.Key] = true
+					rows = append(rows, r)
+				}
+			}
+		}
+		// The order EachRaw reads stored rows in: received_at, then insertion.
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Env.ReceivedAt.Before(rows[j].Env.ReceivedAt) })
+		events := make([]model.Event, 0, len(rows))
+		for i, r := range rows {
+			if ev, err := ParseEvent(int64(i+1), r.Env); err == nil {
+				events = append(events, ev)
+			}
+		}
+		if d := Project(g[0].SessionID, events).All(); d.Session != nil {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}

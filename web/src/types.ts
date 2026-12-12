@@ -120,3 +120,28 @@ export interface Coverage {
   undefined_invoked: Unmatched[]
   builtin_invoked: Unmatched[]
 }
+
+// GET /api/sessions/:id/verdicts (docs/api.md).
+
+export type Result = 'pass' | 'fail' | 'unknown'
+
+export interface Verdict {
+  turn_id: string
+  rule: string
+  result: Result
+  evidence_span_ids: string[]
+  message: string
+}
+
+export interface RulesError {
+  line: number // 0: the file could not be read
+  message: string
+}
+
+export interface Verdicts {
+  rules_path: string // "" when the session has no cwd
+  rules_found: boolean
+  rule_count: number
+  errors: RulesError[]
+  verdicts: Verdict[]
+}

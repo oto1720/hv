@@ -330,3 +330,66 @@ func TestCoverageEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestVerdictsEndpoint(t *testing.T) {
+	ts := newServer(t, nil)
+	cwd := t.TempDir()
+	for _, p := range []string{
+		`{"hook_event_name":"UserPromptSubmit","session_id":"s1","prompt_id":"p1","cwd":"` + cwd + `","prompt":"一覧を出して"}`,
+		`{"hook_event_name":"PreToolUse","session_id":"s1","prompt_id":"p1","cwd":"` + cwd + `","tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{"command":"ls -la"}}`,
+		`{"hook_event_name":"Stop","session_id":"s1","prompt_id":"p1","cwd":"` + cwd + `"}`,
+	} {
+		if code, out := post(t, ts, envelope(p)); code != 200 {
+			t.Fatalf("post: %d %v", code, out)
+		}
+	}
+	type response struct {
+		RulesPath  string           `json:"rules_path"`
+		RulesFound bool             `json:"rules_found"`
+		RuleCount  int              `json:"rule_count"`
+		Errors     []map[string]any `json:"errors"`
+		Verdicts   []model.Verdict  `json:"verdicts"`
+	}
+	rulesPath := filepath.Join(cwd, ".claude", "hv.expect.yaml")
+	get := func() response {
+		t.Helper()
+		var r response
+		if code := getJSON(t, ts.URL+"/api/sessions/s1/verdicts", &r); code != 200 {
+			t.Fatalf("status %d", code)
+		}
+		if r.RulesPath != rulesPath || r.Errors == nil || r.Verdicts == nil {
+			t.Fatalf("response = %+v", r)
+		}
+		return r
+	}
+
+	if r := get(); r.RulesFound || len(r.Verdicts) != 0 {
+		t.Fatalf("no rules file: %+v", r)
+	}
+
+	os.MkdirAll(filepath.Dir(rulesPath), 0o755)
+	os.WriteFile(rulesPath, []byte("rules:\n  - name: ls を使わない\n    expect: { forbid: { tool: Bash, command_matches: \"^ls\" } }\n  - name: 計画\n    expect: { invoked: agent:planner }\n"), 0o644)
+	r := get()
+	if !r.RulesFound || r.RuleCount != 2 || len(r.Verdicts) != 2 {
+		t.Fatalf("verdicts: %+v", r)
+	}
+	if v := r.Verdicts[0]; v.TurnID != "p1" || v.Rule != "ls を使わない" || v.Result != model.ResultFail || len(v.EvidenceSpanIDs) != 1 || v.EvidenceSpanIDs[0] != "toolu_1" {
+		t.Fatalf("forbid verdict = %+v", v)
+	}
+	if v := r.Verdicts[1]; v.Result != model.ResultFail || v.EvidenceSpanIDs == nil {
+		t.Fatalf("invoked verdict = %+v", v)
+	}
+
+	// Re-read on every request: a broken edit shows as errors with lines.
+	os.WriteFile(rulesPath, []byte("rules:\n  - name: a\n    expect: { invoked: planner }\n"), 0o644)
+	r = get()
+	if !r.RulesFound || len(r.Verdicts) != 0 || len(r.Errors) != 1 || r.Errors[0]["line"] != float64(3) {
+		t.Fatalf("yaml error: %+v", r)
+	}
+
+	resp, _ := http.Get(ts.URL + "/api/sessions/nope/verdicts")
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("missing session: %d", resp.StatusCode)
+	}
+}

@@ -1,19 +1,22 @@
 import { useEffect, useState } from 'react'
 
-// #/s/<session>[/span/<spanId>] — later phases deep-link to spans with this.
+// #/s/<session>[/span/<spanId>] — the session tree, optionally on one span.
+// #/s/<session>/eval — the session judged against .claude/hv.expect.yaml.
 // #/coverage[/<cwd>] — the coverage view of one project.
+export type SessionTab = 'tree' | 'eval'
 export type Route =
-  | { view: 'sessions'; sessionId: string | null; spanId: string | null }
+  | { view: 'sessions'; sessionId: string | null; spanId: string | null; tab: SessionTab }
   | { view: 'coverage'; cwd: string | null }
 
 export function parseHash(hash: string): Route {
   const c = /^#\/coverage(?:\/(.+))?$/.exec(hash)
   if (c) return { view: 'coverage', cwd: c[1] ? decodeURIComponent(c[1]) : null }
-  const m = /^#\/s\/([^/]+)(?:\/span\/([^/]+))?/.exec(hash)
+  const m = /^#\/s\/([^/]+)(?:\/span\/([^/]+)|\/(eval))?/.exec(hash)
   return {
     view: 'sessions',
     sessionId: m ? decodeURIComponent(m[1]) : null,
     spanId: m?.[2] ? decodeURIComponent(m[2]) : null,
+    tab: m?.[3] ? 'eval' : 'tree',
   }
 }
 
@@ -21,6 +24,7 @@ export function toHash(r: Route): string {
   if (r.view === 'coverage') return r.cwd ? `#/coverage/${encodeURIComponent(r.cwd)}` : '#/coverage'
   if (!r.sessionId) return '#/'
   const s = `#/s/${encodeURIComponent(r.sessionId)}`
+  if (r.tab === 'eval') return `${s}/eval`
   return r.spanId ? `${s}/span/${encodeURIComponent(r.spanId)}` : s
 }
 
